@@ -14,7 +14,7 @@ description: 选择 MetaFusion 实体层级、命名作品与发行版、判断�
 | Work | 作品本身的名称与创作身份（`attributes.creation_form`）；单首乐曲建 `song` Work（仅作曲目收录时不填 `original_album`/`single`），单曲/EP/专辑企划另建 `single`/`ep`/`original_album`/`soundtrack`/`compilation_album` Work 并经 `includes` 包含 `song` Work |
 | ContentUnit | 同一 Work 内稳定的章、集或篇目（`attributes.entry_role`：`main` / `opening` / `ending` / `trailer` / `extra` / `other`，编号按各 `entry_role` 独立起算） |
 | Expression | 具体正文、译文、录音或剪辑（`attributes.version_label` 自由文本），可跨发行复用 |
-| Release | 原样保留发行方为该版使用的名称；正交记录 `edition_type`、`edition_batch`、`distribution_channel`、`packaging` 与发行主体 `publisher`（`entity -> agent`） |
+| Release | 原样保留发行方为该版使用的名称；正交记录 `edition_type`、`edition_batch`、`distribution_channel`、`packaging`，发行与运营主体仅通过 `Release → Agent` 的 `published_by`、`operated_by` 关系记录 |
 | Medium / Track | 实际承载单元（`attributes.format` + `role`）与收录位置（`attributes.role` + `Track.contents[]`），`number` 保留官方编号、`position` 表示顺序 |
 | Event | 多主体或多作品共用的独立活动（`attributes.event_type`：演唱会、巡演、音乐节、展会/即卖会、舞台剧、特别节目、奖项、展览）；单一作品/发行的发售、重印、停售节点写内嵌 `attributes.events[]` |
 
@@ -24,7 +24,7 @@ description: 选择 MetaFusion 实体层级、命名作品与发行版、判断�
 - 现场、重录、伴奏、混音按内容身份区分；同名或相近时长不证明同一表达，品番与商品名也不证明新录音。缺少内容差异证据时不机械复制 Expression。
 - 歌曲录音仍属于歌曲 Work，专辑组成用相应关系；Release.subjects 声明收录 Work，Track.contents 引用实际 Expression。组成、版本组与本版曲序分别记录。
 - 多作品盒装按 subjects + Medium/Track 收录；有独立汇编创作证据时再建 Work。有实际目录再建章、集或曲目，初回附件和真实特典盘分别表达。
-- 署名严格区分职责：`created_by` 仅限原作者/原案/著作人；动画制作公司、制作委员会、制片人、同人社团、游戏厂商一律用 `produced_by`（原职衔写 `credit_role`，出版发行商写 `Release.attributes.publisher`）；专用署名码优先（如词曲编 `lyricist_of`/`composed_by`/`arranged_by`、团体成员 `member_of`），`credit_for` 仅作无专用码时的兜底且绝不重复建边。
+- 署名严格区分职责：`created_by` 仅限原作者/原案/著作人；动画制作公司、制作委员会、制片人、同人社团、游戏厂商一律用 `produced_by`（原职衔写 `credit_role`）。联合发行时每个发行主体各建 `published_by` 关系，范围与有效期写入关系属性；专用署名码优先（如词曲编 `lyricist_of`/`composed_by`/`arranged_by`、团体成员 `member_of`），`credit_for` 仅作无专用码时的兜底且绝不重复建边。
 - 主体沿革按身份连续性区分：同一法人/团体/艺人改名保留同一 `Agent` 并记录 `former_names`（休团/复出用 `activity_periods`）；跨独立主体的母子公司隶属用 `subsidiary_of`（带 `begin_date`/`end_date`/`ended`），收购、合并、拆分、权利移交用 `succeeded_by`（前身 `source_id` → 后继 `target_id`，填 `transition_type`）。
 
 完整分类词表、36 条语义关系与扩展规则见[字段](../metafusion-curator/references/types-and-fields.md)、[关系](../metafusion-curator/references/relations.md)和[定义扩展](../metafusion-curator/references/model-gaps.md)。

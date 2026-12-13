@@ -3,15 +3,15 @@ import { test } from "node:test";
 import { readEntityLinks } from "./mf-links.ts";
 import { runPlan, validatePlan } from "./mf-platform.ts";
 
-test("links reader follows has_more and preserves publisher references and editable versions", async () => {
+test("links reader follows has_more and preserves publisher and operator relations with editable versions", async () => {
   const calls: string[] = [];
   const requestFn = async (path: string) => {
     calls.push(path);
     const second = path.endsWith("offset=100");
     return { status: 200, body: { subject_id: "publisher", limit: 100, has_more: !second,
       items: second
-        ? [{ key: "credit", class: "semantic", rule_code: "relation:credit_for", version: 5, attributes: { credit_role: "発売元" } }]
-        : [{ key: "publisher-reference", class: "reference", rule_code: "attribute:publisher", source_id: "release", target_id: "publisher" }],
+        ? [{ key: "publisher-role", class: "semantic", rule_code: "relation:published_by", version: 5, source_id: "release", target_id: "publisher", attributes: { credit_role: "発売元" } }]
+        : [{ key: "operator-role", class: "semantic", rule_code: "relation:operated_by", version: 3, source_id: "release", target_id: "publisher" }],
       entities: second ? { release: { title: "棘アリ [通常盤]" } } : { publisher: { title: "Publisher" } },
     } };
   };

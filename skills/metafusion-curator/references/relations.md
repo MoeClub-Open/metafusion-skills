@@ -12,8 +12,8 @@
 | --- | --- | --- | --- |
 | `created_by` | 原作 / 作者 ↔ 原作 / 著作 | `work`\|`content_unit`\|`expression`\|`release` -> `agent` | **严格仅限原作者、原案、著作人**；严禁用于动画制作公司、制作委员会、同人社团、游戏厂商或唱片厂牌 |
 | `produced_by` | 制作 / 出品 ↔ 制作了 | `work`\|`content_unit`\|`expression`\|`release`\|`event` -> `agent` | 动画制作公司（`アニメーション制作`）、出品/制作委员会、制片人（`プロデューサー`）、音乐制作人、活动主办/协办、同人社团（`サークル`）、游戏品牌/原作出品方；具体原始职衔写 `credit_role`。仅对某地区/渠道成立的发行商、运营商严禁挂 `Work.produced_by` |
-| `published_by` | 发行商 ↔ 发行了 | `release` -> `agent` | 发行版出版商、联合发行商或历史发行商更替（配合 `valid_from`/`valid_to`/`region`/`platform`/`channel`，主发行商同步维护 `Release.attributes.publisher`） |
-| `operated_by` | 运营商 ↔ 运营了 | `release` -> `agent` | 在线服务或地区发行的运营主体及运营移交（配合 `valid_from`/`valid_to`/`region`/`platform`/`channel`，主运营商同步维护 `Release.attributes.operator`） |
+| `published_by` | 发行商 ↔ 发行了 | `release` -> `agent` | 出版、发行及联合发行，每个发行主体分别记录，保留历史发行商 |
+| `operated_by` | 运营商 ↔ 运营了 | `release` -> `agent` | 在线服务或地区发行的运营主体，运营移交时保留历史运营商 |
 | `directed_by` | 导演 ↔ 执导了 | `work`\|`content_unit`\|`expression`\|`event` -> `agent` | 总导演、导演/监督、舞台演出；单集演出无专用码时走 `credit_for` |
 | `written_by` | 编剧 ↔ 编写了 | `work`\|`content_unit`\|`expression`\|`event` -> `agent` | 系列构成、脚本、舞台/朗读剧剧本 |
 | `composed_by` | 作曲者 ↔ 作曲了 | `work`\|`content_unit`\|`expression` -> `agent` | 歌曲作曲、剧伴音乐作曲 |
@@ -61,7 +61,7 @@
 
 ## 署名与组成消歧规则
 
-- **`created_by` / `produced_by` / `published_by` / `operated_by` / 专用码 / `credit_for` 边界**：原作者/原案用 `created_by`；研发方用 `developed_by`；动画制作公司、出品委员会、制片人、音乐制作人、同人社团、原作出品方用 `produced_by` 并把原始职衔填入 `credit_role`；特定市场/版本的发行商、运营商挂对应 `Release` 的 `published_by` / `operated_by`（及 `publisher` / `operator` 字段），不挂 `Work.produced_by`。已有 18 条专用署名码覆盖的职责严禁降级为 `credit_for`，也严禁同一职责同时建专用边与 `credit_for`。
+- **`created_by` / `produced_by` / `published_by` / `operated_by` / 专用码 / `credit_for` 边界**：原作者/原案用 `created_by`；研发方用 `developed_by`；动画制作公司、出品委员会、制片人、音乐制作人、同人社团、原作出品方用 `produced_by` 并把原始职衔填入 `credit_role`；特定市场/版本的发行商、运营商挂对应 `Release` 的 `published_by` / `operated_by`，不挂 `Work.produced_by`。已有 18 条专用署名码覆盖的职责严禁降级为 `credit_for`，也严禁同一职责同时建专用边与 `credit_for`。
 - **一行多职拆分**：来源将多个职衔合并在同一行（如「監督・シリーズ構成・脚本 某人」）时，按各自语义拆成多条对应关系（`directed_by` 填 `監督`，`written_by` 填 `シリーズ構成・脚本`），不得将整串合并职衔原样贴到多条边上。
 - **歌曲署名与乐队成员**：词曲（`lyricist_of`、`composed_by`）通常落歌曲 `work`（`creation_form="song"`）；具体录音版本的编曲（`arranged_by`）、演唱/演奏（`performed_by`）及录音/混音工程（`credit_for` + `credit_role`）落对应 `expression`（并按需带 `context`），不把单版署名泛化到整首 Work。团体表演挂团体 `agent`，已知成员组成用 `member_of` 连接个人与团体。
 - **企划与专辑组成**：跨媒体企划（`collection_type="franchise"`）和系列（`series`）用 `includes` 聚合动画、剧场版、游戏、漫画、小说、音乐企划 `work`；专辑/单曲 `work` 用 `includes` 包含各首 `song` `work`。实际盘面曲序收录走 `Release.subjects` + `Medium` + `Track.contents`，不拿 `includes` 或 `pressing_of` 替代载体收录。
@@ -103,6 +103,8 @@
 Agent 自身可写字段以 applicable_kinds 为准；缺少主体生卒/设定时按授权扩展，不写成关系有效期或借 context 近似。
 
 ## 判重、作用域、成环与用途
+
+发行、运营职责只写对应的 `Release → Agent` 关系。同一主体兼任两职时分别建边。按已知资料在关系属性中记录 `credit_role`、`region`、`platform`、`channel` 和 `[valid_from, valid_to)`。交接时关闭原关系的区间，并另建接任关系。同一职责、范围、时期已有关系时直接补充原关系，勿再建一条无范围的重复关系。
 
 1. `symmetric` 控制反向判重；种子关系为非对称。单条事实已有正反显示名，不能为反向展示再建一条边；独立反向事实也须满足无环等其他规则。
 2. 普通关系按类型、端点、attributes 判重，position 不参与身份；只改 position 仍是 duplicate_relation。多角色署名用不同 character/credit_role 区分。expression_composition 另要求同一整体不能重复部分，即使换码或属性也不行。

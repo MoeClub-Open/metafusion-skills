@@ -18,6 +18,7 @@ node mf-source.ts list
 node mf-platform.ts list
 node mf-workspace.ts help
 node mf-find-identity.ts --kind work --title "原题名" --approximate
+node mf-catalog-snapshot.ts --publisher AGENT_UUID --catalog-prefix ABC-
 node mf-workspace.ts init --dir TASK_DIR --name "修订资料"
 node mf-workspace.ts checkout --dir TASK_DIR --entity ENTITY_UUID
 node mf-workspace.ts stage --dir TASK_DIR --file operations.json
@@ -30,6 +31,8 @@ node mf-workspace.ts pr-diff --pr PR_UUID --target entity
 node mf-workspace.ts history --record ENTITY_UUID --limit 20
 node mf-workspace.ts revisions --record ENTITY_UUID --version 1
 ```
+
+`mf-catalog-snapshot.ts --publisher` 分页读取该 Agent 的 `published_by` 入边，包含联合发行和历史发行。每个 Release 只审计一次，`selection_reasons` 保留匹配的关系 ID。`--catalog-prefix` 与发行商条件同时生效，`--include-release` 可单独补入指定发行。主体错误或关系读取失败时，快照标记为不完整并返回退出码 1。
 
 init 创建服务器副本，也可通过 `--workspace UUID` 连接已有副本。`TASK_DIR` 应建于系统临时目录（`$TMPDIR/mf-<task>`），`.mf-workspace.json` 仅保存精简的副本元信息（不含 `objects` 实体快照），所有工作内容和提交都存服务器。副本可多次 stage、commit，并通过 members 共同编辑；普通用户 push 发 PR，免审用户直接合入。`push --clean` 在直接合入（`applied=true`）后自动清理本地状态与空目录；普通 PR 或人工收尾在合入/关闭后执行 `clean --dir TASK_DIR` 并删除已下载图片和中间 JSON，避免磁盘膨胀。未知结果保留状态并读取副本、commit 与 PR；详见[协作流程](../../references/workflow.md)。
 

@@ -10,7 +10,9 @@ Collection：跨媒体企划 / 作品系列 / 选集 / 展会特辑（attributes
 Work：创作身份与正式题名（attributes.creation_form 区分 song 与单曲/专辑/动画/游戏等）
 ├── ContentUnit：同 Work 的章 / 集 / 篇目（attributes.entry_role），parent_id 构成目录树
 └── Expression：可复用正文 / 译文 / 录音 / 正片版本（attributes.version_label）
-Release：独立地区 / 平台 / 渠道 / 版本发行（edition_type / edition_batch / distribution_channel / release_status / publisher / operator），经 subjects 声明 Work
+Release：独立地区 / 平台 / 渠道 / 版本发行（edition_type / edition_batch / distribution_channel / release_status），经 subjects 声明 Work
+├── published_by → Agent（发行商，可多方）
+├── operated_by → Agent（运营商，可多方）
 └── Medium：盘 / 卷 / 文件集（attributes.format + role）
     └── Track：容器内位置（attributes.role）
         └── contents[] → Expression（position、locator、sources）
@@ -18,7 +20,7 @@ Event：跨实体活动与里程碑（attributes.event_type / target_ids / relat
 ```
 
 - **主分类、发行归属与时态重建边界**：
-  - `Work` 与 `Release` 职责分离：`Work` 只放作品身份、研发（`developed_by`）、创作署名及跨市场通用事实；每个具有独立发行身份的地区、平台、渠道或版本建独立 `Release`（填写 `country`、`platform`、`distribution_channel`、`channel`、`edition_date`、`release_status`），发行商与运营商挂 `Release`（`publisher` / `operator` 及多值带 `[valid_from, valid_to)` 的 `published_by` / `operated_by`），普通版本补丁、活动更新或仅更换图标不拆新 `Release`。
+  - `Work` 与 `Release` 职责分离：`Work` 只放作品身份、研发（`developed_by`）、创作署名及跨市场通用事实；每个具有独立发行身份的地区、平台、渠道或版本建独立 `Release`（填写 `country`、`platform`、`distribution_channel`、`channel`、`edition_date`、`release_status`），发行商与运营商只通过 `Release → Agent` 的 `published_by` / `operated_by` 多值关系记录，范围与有效期 `[valid_from, valid_to)` 写入关系属性，普通版本补丁、活动更新或仅更换图标不拆新 `Release`。
   - 追加式图片与全维度时态事实：`pictures[]` 追加保留全部历史封面、`key_visual`、`logo` 与 `app_icon`（替换时关闭旧项 `valid_to` 并前置新项，不删旧资产）；九类实体共通 `former_names` 与 `attribute_history`（含 `release_status`），配合 `external_links` 与语义关系的 `[valid_from, valid_to)` 左闭右开区间及范围字段，供 `/timeline`、`/as-of`、`/compare`、`/pictures` 重建任意时点状态，未知历史区间保留为空而不倒填现值。
   - `Agent` 通过 `attributes.agent_type`（`person` / `group` / `organization` / `character`）区分主体子类型；改名历史填 `former_names`，分段活动期填 `activity_periods`，机构隶属与继承拆并走 `subsidiary_of` / `succeeded_by`。
   - `Collection` 通过 `attributes.collection_type`（`franchise` 跨媒体企划 / `series` 作品系列 / `anthology` 选集丛书 / `event_catalog` 展会活动特辑）区分集合性质；跨媒体企划（`franchise`）或系列（`series`）通过语义关系 `includes`（`collection|work|event -> work|collection|event`）聚合旗下各季 TV 动画、剧场动画、OVA/ONA、游戏、漫画、小说及企划音乐 `Work`。

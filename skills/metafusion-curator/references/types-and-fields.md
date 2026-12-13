@@ -7,7 +7,7 @@
 - **可写顶层字段**：`title`、`original_language`、`translations`、`attributes`、`external_links`、`pictures`、`position`、`number`；结构归属（`work_id`、`content_unit_id`、`release_id`、`medium_id`、`parent_id`）与收录（`subjects`、`contents`）按 `kind` 校验，见[载荷模板](api-templates.md)。
 - **只读投影字段**（写入时严禁提交或由副本自动剥离）：`id`、`version`、`state`、`review_status`、`created_by`、`updated_at`、`redirect_id`，以及 `kind=release` 读取时按活动子 `medium` 聚合的 `medium_formats`（`Record<string, number>`）。
 - **适用层级校验**：没有 `applicable_kinds` 或未包含当前 `kind` 的字段（如仅供关系或内嵌组使用的字段）直接写入 `Entity.attributes` 会返回 `unknown_field`；选择展示模板不会扩大 `applicable_kinds` 白名单。
-- **枚举与实体引用校验**：`enum` 字段必须填写 `document.vocabularies` 中启用的词项 `code`（提交显示名返回 `invalid_term`）。`entity` 引用字段（如 `Work.attributes.duration_source -> expression`、`Release.attributes.publisher -> agent`）要求目标实体存在、`kind` 匹配、对当前调用者可见且未处于 `deleted`/`merged`，不得填写纯文本名称。
+- **枚举与实体引用校验**：`enum` 字段必须填写 `document.vocabularies` 中启用的词项 `code`（提交显示名返回 `invalid_term`）。`entity` 引用字段（如 `Work.attributes.duration_source -> expression`）要求目标实体存在、`kind` 匹配、对当前调用者可见且未处于 `deleted`/`merged`，不得填写纯文本名称。
 - **自由文本字段**：`country`、`platform`、`version_label`、`credit_role`、`scope`、`magazine`、`broadcast_weekday`、`air_network`、`copyright`、`author` 类型均为 `text`，不是枚举词表。
 - **模板匹配**：详情模板仅按显式 `match` 与 `priority` 自动匹配（如 `agent_type`、`collection_type`、`creation_form` 驱动细分模板），`match: []` 为该 `kind` 兜底布局；分类字段本身不限制同 `kind` 其他已启用字段的可写性。
 
@@ -20,7 +20,7 @@
 | `work` | `attributes.creation_form`（enum `creation_form`） | 见下表 `creation_form` 完整词项表（区分单首乐曲 `song` 与单曲/专辑企划） | `language`、`edition_date`、`copyright`、`imdb`、`infobox`、`events`、`former_names`、`attribute_history`、`duration`、`duration_source`（`entity -> expression`）、`author`、`volume_count`、`magazine`、`begin_date`、`end_date`、`ended`、`date_precision`、`earliest_date`、`latest_date`、`episodes`、`platform`、`broadcast_start`、`broadcast_weekday`、`broadcast_end`、`air_network`、`content_rating`、`tags` |
 | `content_unit` | `attributes.entry_role`（enum `entry_role`） | `main`（本篇）、`opening`（片头曲）、`ending`（片尾曲）、`trailer`（预告 / 宣传）、`extra`（其它附加）、`other`（其它） | `air_date`（篇目级首播/发布日）、`language`、`former_names`、`attribute_history`、`content_rating`、`tags`（无 `duration`；必填结构 `work_id`，可选 `parent_id`） |
 | `expression` | `attributes.version_label`（自由文本） | 自由文本，如 `录音室版`、`现场版`、`Instrumental`、`导演剪辑版` | `isrc`、`duration`、`language`、`events`、`former_names`、`attribute_history`、`content_rating`、`tags`（必填结构 `work_id`，可选 `content_unit_id`） |
-| `release` | 正交枚举：`edition_type`、`edition_batch`、`distribution_channel`、`release_status`、`packaging` + `publisher` / `operator`（`entity -> agent`） | 见下表 `release` 维度词项表 | `catalog_number`、`barcode`、`isbn`、`edition_date`、`country`、`platform`、`channel`、`attachments`、`store_bonuses`、`events`、`former_names`、`attribute_history`、`content_rating`、`tags`；结构字段 `Release.subjects[]`；多发行/运营主体走 `published_by` / `operated_by` |
+| `release` | 正交枚举：`edition_type`、`edition_batch`、`distribution_channel`、`release_status`、`packaging` | 见下表 `release` 维度词项表 | `catalog_number`、`barcode`、`isbn`、`edition_date`、`country`、`platform`、`channel`、`attachments`、`store_bonuses`、`events`、`former_names`、`attribute_history`、`content_rating`、`tags`；结构字段 `Release.subjects[]`；发行/运营主体仅走 `published_by` / `operated_by` |
 | `medium` | `attributes.format`（enum `format`）+ `attributes.role`（enum `role`） | `format`：`cd`、`bd`、`uhd_bd`、`dvd`、`vinyl`、`sacd`、`cassette`、`paper`、`digital`、`web` | `catalog_number`、`former_names`、`attribute_history`、`content_rating`、`tags`（必填结构 `release_id`，可选 `parent_id`） |
 | `track` | `attributes.role`（enum `role`） | 同下方 `role` 词表 | `duration`、`former_names`、`attribute_history`、`content_rating`、`tags`；结构字段 `Track.contents[]`（必填结构 `medium_id`，可选 `parent_id`） |
 | `event` | `attributes.event_type`（enum `event_type`） | 演出/展会词项及里程碑词项（`announcement`、`testing`、`official_release`、`version_update`、`visual_change`、`rename`、`publisher_change`、`operator_change`、`service_end`、`service_resume`、`major_event` 等） | `venue`、`location`、`country`、`region`、`platform`、`channel`、`scoped_release`、`target_ids`、`related_assets`、`language`、`cancelled`、`begin_date`、`end_date`、`ended`、`effective_at`、`date_precision`、`earliest_date`、`latest_date`、`time_zone`、`copyright`、`former_names`、`attribute_history`、`content_rating`、`tags` |
@@ -49,9 +49,10 @@
 | `distribution_channel` | enum `distribution_channel` | `mixed`（混合）、`physical`（实体）、`digital`（数字）、`web`（网络配信） |
 | `release_status` | enum `release_status` | `announced`（已公布 / 待发行）、`testing`（测试中）、`released`（已发行）、`operating`（运营中）、`suspended`（暂停运营 / 下架）、`service_ended`（已停服）、`discontinued`（绝版 / 停售） |
 | `packaging` | enum `packaging` | `standard`（标准包装）、`jewel`（Jewel Case）、`slipcase`（腰封 / 外封套）、`box`（盒装）、`boxset`（套盒）、`digipak`（Digipak） |
-| `publisher` / `operator` | `entity -> agent` | 主发行商 / 主运营商 `agent` UUID（禁止写字符串）；联合发行商或发行/运营更替同时建立带 `[valid_from, valid_to)` 的 `published_by` / `operated_by` 关系 |
 
-四个枚举维度正交并存（例如日本初回限定实体 Digipak 盘可同时填 `edition_type="limited"`、`edition_batch="first_press"`、`distribution_channel="physical"`、`packaging="digipak"`、`country="JP"`）。
+发行与运营主体只使用 `Release → Agent` 的 [`published_by` / `operated_by` 关系](relations.md)。每个主体的职责、范围和有效期写在关系上，不填入发行属性或属性历史。
+
+五个枚举维度正交并存（例如日本初回限定实体 Digipak 盘可同时填 `edition_type="limited"`、`edition_batch="first_press"`、`distribution_channel="physical"`、`packaging="digipak"`、`country="JP"`）。
 
 ## 用途、番位、图片词表与 `credit_role`
 

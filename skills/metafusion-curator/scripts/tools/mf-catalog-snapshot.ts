@@ -6,12 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectPages, request } from "../metafusion-api.ts";
+import { readEntityLinks } from "./mf-links.ts";
 
 const KINDS = new Set(["agent", "collection", "work", "content_unit", "expression", "release", "medium", "track", "event"]);
 const RELEASE_LIST_PATH = "/api/catalog/entities";
 const USAGE = `用法：node mf-catalog-snapshot.ts (--all | --publisher <agent-id> [--catalog-prefix <prefix>] | --catalog-prefix <prefix> | --include-release <release-id>) [筛选...] [--out <file>]
 
---publisher <agent-id>       发行主体 ID；与 --catalog-prefix 同时指定时按 AND 筛选
+--publisher <agent-id>       按 published_by 匹配发行主体，包含联合及历史发行
 --catalog-prefix <prefix>     品番前缀；与 --publisher 同时指定时按 AND 筛选
 --include-release <id>        明确补入发行 ID，可重复；与基础筛选按 OR 合并
 --all                         明确扫描全部可见发行
@@ -21,10 +22,36 @@ const USAGE = `用法：node mf-catalog-snapshot.ts (--all | --publisher <agent-
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
-function normalizePublisher(value) {
-  if (typeof value === "string") return value.trim();
-  if (isRecord(value) && typeof value.id === "string") return value.id.trim();
-  return "";
+/** 反查该 Agent 的全部发行职责，按 Release 分组；多次任职保留各自关系 ID。 */
+async function collectPublisherRelations(publisher: string, requestFn) {
+  const byRelease = new Map<string, string[]>();
+  let links;
+  try {
+    links = await readEntityLinks(publisher, {
+      params: { direction: "incoming", classes: ["semantic"], rule_codes: ["relation:published_by"], peer_kinds: ["release"] },
+      requestFn,
+    });
+  } catch (error) {
+    return { byRelease, failure: { reason: "publisher_links_unavailable", errorName: error?.name ?? "Error" } };
+  }
+
+  if (links.entities[publisher]?.kind !== "agent") {
+    return { byRelease, failure: { reason: "invalid_publisher_agent" } };
+  }
+  for (const link of links.items) {
+    // links 也会返回经关系属性引用的第三方，只有直接目标才是发行主体。
+    if (link.target_id !== publisher && link.via?.length) continue;
+    if (link.class !== "semantic" || link.rule_code !== "relation:published_by"
+      || link.direction !== "incoming" || link.target_id !== publisher
+      || typeof link.source_id !== "string" || !link.source_id.trim()
+      || links.entities[link.source_id]?.kind !== "release") {
+      return { byRelease, failure: { reason: "invalid_publisher_link", key: link.key } };
+    }
+    const ids = byRelease.get(link.source_id) ?? [];
+    ids.push(link.key);
+    byRelease.set(link.source_id, ids);
+  }
+  return { byRelease, failure: null };
 }
 
 function stableJson(value) {
@@ -87,6 +114,7 @@ export async function collectEntities({ kind, params = {}, limit = 100, requestF
 export function selectReleases(releases, {
   all = false,
   publisher,
+  publisherRelations,
   catalogPrefix,
   includeRelease = [],
 }: Record<string, any> = {}) {
@@ -100,6 +128,9 @@ export function selectReleases(releases, {
     throw new Error("无筛选时必须明确指定 --all 或 --include-release");
   }
 
+  if (publisherFilter && !(publisherRelations instanceof Map)) {
+    throw new Error("发行主体筛选需要先读取 published_by 关系");
+  }
   const byId = new Map();
   const reasons: Record<string, any> = {};
   const filterMatchedIds = new Set();
@@ -111,7 +142,8 @@ export function selectReleases(releases, {
       throw new Error("发行筛选收到 kind/id 不合法的实体；请检查 collection coverage");
     }
     const attributes = isRecord(release.attributes) ? release.attributes : {};
-    const publisherMatches = !publisherFilter || normalizePublisher(attributes.publisher) === publisherFilter;
+    const relationIds = publisherRelations?.get(release.id);
+    const publisherMatches = !publisherFilter || Boolean(relationIds?.length);
     const catalogNumber = typeof attributes.catalog_number === "string" ? attributes.catalog_number.trim() : "";
     const prefixMatches = !normalizedPrefix || catalogNumber.toUpperCase().startsWith(normalizedPrefix);
     const matchesFilters = publisherMatches && prefixMatches;
@@ -124,7 +156,7 @@ export function selectReleases(releases, {
     if (all) selectedReasons.push({ type: "all" });
     else if (selectedByBase) selectedReasons.push({
       type: "scope_filters",
-      ...(publisherFilter ? { publisher: publisherFilter } : {}),
+      ...(publisherFilter ? { publisher: publisherFilter, publisher_relation_ids: relationIds } : {}),
       ...(prefixFilter ? { catalog_prefix: prefixFilter } : {}),
     });
     if (selectedByInclude) {
@@ -430,7 +462,9 @@ export async function buildSnapshot(options, { requestFn = request }: Record<str
   const explicit = options.includeRelease?.length
     ? await resolveExplicitReleases(options.includeRelease, collectedReleases, requestFn)
     : { releases: collectedReleases, failures: [] };
-  const selection = selectReleases(explicit.releases, options);
+  const publisher = options.publisher?.trim();
+  const roles = publisher ? await collectPublisherRelations(publisher, requestFn) : null;
+  const selection = selectReleases(explicit.releases, { ...options, publisherRelations: roles?.byRelease });
   const audited = [];
   for (const release of selection.items) {
     const toc = await auditReleaseTOC(release.id, { requestFn });
@@ -443,6 +477,7 @@ export async function buildSnapshot(options, { requestFn = request }: Record<str
 
   const tocComplete = audited.every((entry) => entry.toc.complete);
   const failures = [
+    ...(roles?.failure ? [{ stage: "publisher_links", publisher, ...roles.failure }] : []),
     ...collection.coverage.failures.map((failure) => ({ stage: "release_collection", ...failure })),
     ...explicit.failures.map((failure) => ({ stage: "explicit_release", ...failure })),
     ...audited.filter((entry) => entry.toc.failure).map((entry) => ({ stage: "release_toc", release_id: entry.release.id, ...entry.toc.failure })),
@@ -450,10 +485,10 @@ export async function buildSnapshot(options, { requestFn = request }: Record<str
   const unknown = audited.flatMap((entry) => entry.toc.unknown.map((item) => ({ release_id: entry.release.id, ...item })));
   const untraversed = audited.flatMap((entry) => entry.toc.untraversed.map((item) => ({ release_id: entry.release.id, ...item })));
   const findings = audited.flatMap((entry) => entry.toc.findings.map((item) => ({ release_id: entry.release.id, ...item })));
-  const complete = collection.coverage.complete && explicit.failures.length === 0 && tocComplete;
+  const complete = collection.coverage.complete && failures.length === 0 && tocComplete;
 
   return {
-    coverage_basis: "当前调用者可见的列表和 TOC 投影；不证明全库可见、来源权威性或身份完整",
+    coverage_basis: "当前调用者可见的列表、指定发行商的关系和 TOC 投影；不证明全库可见、来源权威性或身份完整",
     complete,
     scope: {
       ...selection.scope,
@@ -463,6 +498,7 @@ export async function buildSnapshot(options, { requestFn = request }: Record<str
       source_collection_complete: collection.coverage.complete,
     },
     collectionCoverage: collection.coverage,
+    publisherCoverage: roles ? { complete: !roles.failure, release_count: roles.byRelease.size } : null,
     tocCoverage: {
       selected: audited.length,
       complete: tocComplete,

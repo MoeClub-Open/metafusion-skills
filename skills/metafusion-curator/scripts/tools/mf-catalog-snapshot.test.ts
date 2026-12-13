@@ -9,11 +9,11 @@ import {
   selectReleases,
 } from "./mf-catalog-snapshot.ts";
 
-const release = (id, publisher, catalogNumber) => ({
+const release = (id, catalogNumber) => ({
   id,
   kind: "release",
   title: `Release ${id}`,
-  attributes: { publisher, catalog_number: catalogNumber },
+  attributes: { catalog_number: catalogNumber },
 });
 
 function tocFixture({ releaseId = "release-1", contents, subjects = [{ work_id: "work-1", role: "primary", position: 1 }], expressions = { "expression-1": {
@@ -43,8 +43,8 @@ test("collectEntities 复用统一分页并保留 coverage", async () => {
       const offset = Number(url.searchParams.get("offset"));
       offsets.push(offset);
       return offset === 0
-        ? { status: 200, body: { items: [release("r1", "p1", "AA-1"), release("r2", "p1", "AA-2")], total: 3 } }
-        : { status: 200, body: { items: [release("r3", "p2", "BB-1")], total: 3 } };
+        ? { status: 200, body: { items: [release("r1", "AA-1"), release("r2", "AA-2")], total: 3 } }
+        : { status: 200, body: { items: [release("r3", "BB-1")], total: 3 } };
     },
   });
 
@@ -66,15 +66,18 @@ test("collectEntities 将列表中的错 kind 记为不完整 coverage", async (
 
 test("publisher 与品番前缀各自筛选，联合时 AND，include-release 额外 OR", () => {
   const releases = [
-    release("r1", { id: "p1" }, "AA-100"),
-    release("r2", "p1", "BB-200"),
-    release("r3", "p2", "AA-300"),
+    release("r1", "AA-100"),
+    release("r2", "BB-200"),
+    release("r3", "AA-300"),
   ];
-  assert.deepEqual(selectReleases(releases, { publisher: "p1" }).items.map((item) => item.id), ["r1", "r2"]);
+  const publisherRelations = new Map([["r1", ["edge1"]], ["r2", ["edge2"]]]);
+  assert.throws(() => selectReleases(releases, { publisher: "p1" }), /published_by/);
+  assert.deepEqual(selectReleases(releases, { publisher: "p1", publisherRelations }).items.map((item) => item.id), ["r1", "r2"]);
   assert.deepEqual(selectReleases(releases, { catalogPrefix: "aa-" }).items.map((item) => item.id), ["r1", "r3"]);
 
   const combined = selectReleases(releases, {
     publisher: "p1",
+    publisherRelations,
     catalogPrefix: "AA-",
     includeRelease: ["r3"],
   });
@@ -83,6 +86,75 @@ test("publisher 与品番前缀各自筛选，联合时 AND，include-release �
   assert.equal(combined.scope.include_logic, "OR");
   assert.equal(combined.selectionReasons.r1[0].type, "scope_filters");
   assert.equal(combined.selectionReasons.r3[0].type, "include_release");
+});
+
+function publisherPage(key = "e1", hasMore = false) {
+  return {
+    subject_id: "p1", limit: 1, has_more: hasMore,
+    entities: { p1: { id: "p1", kind: "agent" }, r1: release("r1", "AA-100") },
+    items: [{
+      key, class: "semantic", rule_code: "relation:published_by", version: 1,
+      direction: "incoming", source_id: "r1", target_id: "p1",
+    }],
+  };
+}
+
+test("发行商反查覆盖联合发行与历史关系，同一发行只读取一次 TOC", async () => {
+  const offsets = [];
+  const audited = [];
+  const snapshot = await buildSnapshot({ publisher: "p1" }, {
+    requestFn: async (path) => {
+      const url = new URL(path, "https://local.invalid");
+      if (url.pathname === "/api/catalog/entities") {
+        // 即使属性残留也不应把未命中关系的发行选进来。
+        const stale = release("r2", "BB-200");
+        stale.attributes.publisher = "p1";
+        return { status: 200, body: { items: [release("r1", "AA-100"), stale], total: 2 } };
+      }
+      if (url.pathname === "/api/catalog/entities/p1/links") {
+        assert.equal(url.searchParams.get("direction"), "incoming");
+        assert.equal(url.searchParams.get("classes"), "semantic");
+        assert.equal(url.searchParams.get("rule_codes"), "relation:published_by");
+        assert.equal(url.searchParams.get("peer_kinds"), "release");
+        assert.equal(url.searchParams.has("active_only"), false);
+        const offset = Number(url.searchParams.get("offset"));
+        offsets.push(offset);
+        const page = publisherPage("edge-" + offset, offset < 2);
+        page.items[0].attributes = offset === 0 ? { valid_to: "2022" } : { valid_from: "2024", credit_role: "联合发行" };
+        if (offset === 2) Object.assign(page.items[0], { target_id: "p2", via: ["character"] });
+        return { status: 200, body: page };
+      }
+      audited.push(path);
+      return { status: 200, body: tocFixture({ releaseId: "r1", contents: [] }) };
+    },
+  });
+  assert.deepEqual(offsets, [0, 1, 2]);
+  assert.deepEqual(audited, ["/api/catalog/releases/r1/toc"]);
+  assert.equal(snapshot.complete, true);
+  assert.deepEqual(snapshot.publisherCoverage, { complete: true, release_count: 1 });
+  assert.deepEqual(snapshot.scope.selection_reasons.r1[0].publisher_relation_ids, ["edge-0", "edge-1"]);
+});
+
+test("发行关系失败页、错误主体或错发的运营关系均不能作为完整筛选", async () => {
+  for (const failure of ["publisher_links_unavailable", "invalid_publisher_agent", "invalid_publisher_link"]) {
+    const snapshot = await buildSnapshot({ publisher: "p1" }, {
+      requestFn: async (path) => {
+        if (path.startsWith("/api/catalog/entities?")) {
+          return { status: 200, body: { items: [release("r1", "AA-100")], total: 1 } };
+        }
+        if (path.endsWith("offset=1")) return { status: 503 };
+        const page = publisherPage("edge", failure === "publisher_links_unavailable");
+        if (failure === "invalid_publisher_agent") page.entities.p1.kind = "work";
+        if (failure === "invalid_publisher_link") page.items[0].rule_code = "relation:operated_by";
+        return { status: 200, body: page };
+      },
+    });
+    assert.equal(snapshot.complete, false);
+    assert.equal(snapshot.publisherCoverage.complete, false);
+    assert.equal(snapshot.scope.selected_count, 0);
+    assert.equal(snapshot.failures[0].stage, "publisher_links");
+    assert.equal(snapshot.failures[0].reason, failure);
+  }
 });
 
 test("无范围不默认选全站，all 或显式发行 ID 才能继续", () => {
@@ -190,10 +262,10 @@ test("完整结果仍只表示当前可见列表与 TOC 范围", async () => {
     requestFn: async (pathname) => {
       calls.push(pathname);
       if (pathname.startsWith("/api/catalog/entities?")) {
-        return { status: 200, body: { items: [release("release-listed", "p1", "AA-1")], total: 1 } };
+        return { status: 200, body: { items: [release("release-listed", "AA-1")], total: 1 } };
       }
       if (pathname === "/api/catalog/entities/release-explicit") {
-        return { status: 200, body: { ...release("release-explicit", "p2", "BB-1"), subjects: [] } };
+        return { status: 200, body: { ...release("release-explicit", "BB-1"), subjects: [] } };
       }
       if (pathname === "/api/catalog/releases/release-explicit/toc") {
         return { status: 200, body: tocFixture({ releaseId: "release-explicit", contents: [], subjects: [] }) };
