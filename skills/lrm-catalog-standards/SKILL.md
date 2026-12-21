@@ -22,6 +22,7 @@ description: 选择 MetaFusion 实体层级、命名作品与发行版、判断�
 - 正式题名中的 Season、Vol、OST 等按来源保留，不自行增加 `[CD]`、品番或版本后缀。中文名称采用[官方或授权本地化译名](../metafusion-curator/references/source-policy.md#中文译名)，无官方译名就用原名。
 - 社区通行译名不直接写成正式题名或别名；仅可在非原始语言显式设 `nonofficial: true` 或写入 `nonofficial_aliases`，不得把「非官方」拼进名称文本。
 - 现场、重录、伴奏、混音按内容身份区分；同名或相近时长不证明同一表达，品番与商品名也不证明新录音。缺少内容差异证据时不机械复制 Expression。
+- 官方或授权方独立发行的译本建 Release，保留译文 Expression；第三方翻译在原 Work 下建 Expression。用 `译文 Expression → translation_of → 原文 Expression` 表达翻译方向，译者用 `translated_by`。Medium 只记录实际载体。单纯译名只填语言资料。见[译本归属](../metafusion-curator/references/data-model.md#译本归属)。
 - 歌曲录音仍属于歌曲 Work，专辑组成用相应关系；Release.subjects 声明收录 Work，Track.contents 引用实际 Expression。组成、版本组与本版曲序分别记录。
 - 多作品盒装按 subjects + Medium/Track 收录；有独立汇编创作证据时再建 Work。有实际目录再建章、集或曲目，初回附件和真实特典盘分别表达。
 - 署名严格区分职责：`created_by` 仅限原作者/原案/著作人；动画制作公司、制作委员会、制片人、同人社团、游戏厂商一律用 `produced_by`（原职衔写 `credit_role`）。联合发行时每个发行主体各建 `published_by` 关系，范围与有效期写入关系属性；专用署名码优先（如词曲编 `lyricist_of`/`composed_by`/`arranged_by`、团体成员 `member_of`），`credit_for` 仅作无专用码时的兜底且绝不重复建边。

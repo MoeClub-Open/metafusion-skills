@@ -197,6 +197,8 @@ export function publicFailure(response) {
       "definitions_conflict",
       "idempotency_conflict",
       "version_conflict",
+      "lifecycle_impact_conflict",
+      "lifecycle_blocked",
       "workspace_conflict",
       "workspace_version_conflict",
       "workspace_head_conflict",
@@ -329,6 +331,33 @@ export async function request(
     }
   }
   return result;
+}
+
+// 平台流式端点使用当前凭据。预签名 PUT 使用独立请求，禁止转发平台凭据和重定向。
+export async function putCoverBytes(assetId: string, upload: JsonObject, bytes: Buffer<ArrayBuffer>, mime: string) {
+  const { baseUrl, pat } = loadCredentials();
+  const path = `/api/storage/upload/stream/${assetId}`;
+  const headers = new Headers({ "Content-Type": mime });
+  let target: URL;
+  if (upload.direct_upload_url !== undefined || !upload.presigned_urls?.length) {
+    target = apiUrl(baseUrl, path);
+    if (upload.direct_upload_url !== undefined) {
+      const direct = new URL(upload.direct_upload_url, baseUrl);
+      if (direct.href !== target.href) throw new Error("unexpected_stream_url");
+    }
+    headers.set("Authorization", `Bearer ${pat}`);
+  } else {
+    if (!Array.isArray(upload.presigned_urls) || upload.presigned_urls.length !== 1)
+      throw new Error("expected_single_upload");
+    target = new URL(upload.presigned_urls[0]);
+    if (target.protocol !== "https:" || target.username || target.password || target.hash)
+      throw new Error("invalid_presigned_url");
+  }
+  const response = await fetch(target, {
+    method: "PUT", headers, body: bytes, credentials: "omit", redirect: "manual",
+  });
+  await response.body?.cancel();
+  return response.status;
 }
 
 function requireOk(result, operation) {

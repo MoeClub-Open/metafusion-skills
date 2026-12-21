@@ -4,6 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { request, configuredOrigin, publicFailure } from "../metafusion-api.ts";
+import { runPlan } from "./mf-platform.ts";
 import type { CatalogWorkspace, RequestFn, WorkspaceOperation } from "../metafusion-api.ts";
 
 const API = "/api/catalog";
@@ -140,9 +141,14 @@ export function rebasePatch(base, current, patch, resolutions = {}) {
 interface WorkspaceState {
   origin: string;
   workspace: CatalogWorkspace;
+  // 仅保留最后一次成功预览的版本和指纹，不把完整影响列表写入本地。
+  lifecycle?: { workspaceVersion: number; id: string; action: string; targetId?: string; version: number; fingerprint: string };
   pending?: { kind: string; pathname: string; body: Record<string, any>; method: string };
 }
 interface WorkspaceOptions {
+  action?: string;
+  targetId?: string;
+  stage?: boolean;
   authorID?: string;
   since?: string;
   until?: string;
@@ -405,6 +411,41 @@ export async function runWorkspace(command: string, options: WorkspaceOptions = 
     const expected = { expected_version: state.workspace.version };
     const head = { ...expected, expected_head: state.workspace.head_commit_id ?? "" };
     switch (command) {
+      case "lifecycle": {
+        const [id] = entityIDs;
+        const { action, targetId } = options;
+        if (entityIDs.length !== 1 || !id || relationIDs.length ||
+            !["delete", "restore", "merge"].includes(action) ||
+            (action === "merge" ? !targetId || targetId === id : targetId !== undefined))
+          throw new Error("invalid_lifecycle_arguments");
+        if (!options.stage) {
+          // 重新预览失败或受到阻挡时，不能再用之前那次成功结果。
+          delete state.lifecycle;
+          save(stateFile, state);
+          const params = { action, ...(targetId ? { target_id: targetId } : {}) };
+          const preview = await runPlan({ action: "entity.lifecycle-impact", id, params }, { requestFn });
+          if (!preview.ok || !("data" in preview)) return preview;
+          const impact = preview.data;
+          if (impact.blocked) return { ok: false, reason: "lifecycle_blocked", impact };
+          state.lifecycle = { workspaceVersion: state.workspace.version, id, action, targetId,
+            version: impact.version, fingerprint: impact.fingerprint };
+          save(stateFile, state);
+          return { ok: true, outcome: "preview", impact };
+        }
+        // 只使用已展示的预览。服务端会在同一事务中重新计算影响并检查两个版本。
+        const seen = state.lifecycle;
+        if (!seen || seen.workspaceVersion !== state.workspace.version || seen.id !== id ||
+            seen.action !== action || seen.targetId !== targetId || !seen.fingerprint ||
+            !Number.isSafeInteger(seen.version) || seen.version < 1)
+          throw new Error("matching_lifecycle_preview_required");
+        pathname += "/changes";
+        method = "PUT";
+        body = { ...expected, operations: [{ target: "entity", id, action,
+          ...(targetId ? { target_id: targetId } : {}),
+          expected_version: seen.version, impact_fingerprint: seen.fingerprint }] };
+        delete state.lifecycle;
+        break;
+      }
       case "version":
       case "tag":
       case "stash": {
@@ -551,6 +592,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       + "init: [--name NAME] [--entity UUID] [--relation UUID], or --workspace UUID to attach.\n"
       + "checkout: --entity UUID / --relation UUID (at most 100 IDs combined per request). stage: --file operations.json (array or {operations}; 1–100 operations, missing create refs are generated).\n"
       + "commit: --message TEXT or --message-file PATH (use - for stdin), [--commit UUID]. Repeated stage saves can share one commit. push: [--title TEXT] [--clean] [--force].\n"
+      + "lifecycle --dir DIR --entity UUID --action delete|restore|merge [--target-id KEEP_UUID] [--stage]. Preview first, then repeat with --stage to save the reviewed impact only.\n"
       + "clean: --dir DIR [--force]. Removes local workspace state files (and empty DIR) once finished.\n"
       + "rebase: [--onto UUID] [--file native-rebase.json] [--message TEXT] [--commit UUID]. receipt: [--commit UUID].\n"
       + "fork: --dir NEW_DIR --commit UUID [--name NAME] [--entity UUID / --relation UUID].\n"
@@ -568,11 +610,16 @@ export async function runCli(argv = process.argv.slice(2)) {
     "--message": "message", "--message-file": "messageFile", "--title": "title", "--commit": "commitID", "--pr": "pullRequestID", "--file": "file", "--status": "status" };
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
+    if (command === "lifecycle" && flag === "--stage") { options.stage = true; continue; }
+    if (command === "lifecycle" && !["--dir", "--entity", "--action", "--target-id"].includes(flag))
+      throw new Error(`unknown_argument:${flag}`);
     if (flag === "--clean") { options.clean = true; continue; }
     if (flag === "--force") { options.force = true; continue; }
     const value = args[++i];
     if (!value || value.startsWith("--")) throw new Error(`missing_argument:${flag}`);
     if (flag === "--entity") options.entityIDs!.push(value);
+    else if (command === "lifecycle" && flag === "--action") options.action = value;
+    else if (command === "lifecycle" && flag === "--target-id") options.targetId = value;
     else if (flag === "--relation") options.relationIDs!.push(value);
     else if (["--limit", "--offset", "--version"].includes(flag)) options[flag.slice(2) as "limit" | "offset" | "version"] = Number(value);
     else if (fields[flag]) (options as Record<string, unknown>)[fields[flag]] = value;

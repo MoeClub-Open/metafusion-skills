@@ -62,6 +62,20 @@ Work 唯一不代表 Expression 唯一；录音室、现场、伴奏、混音按
 
 多作品盒装保留各作品自己的 Expression，用 subjects + Medium/Track 收录。仅汇编有独立创作证据时另建 Work；盒装品番不挂单部 Work，不伪造 work_id 绕过校验。
 
+## 译本归属
+
+先区分题名翻译、内容翻译与独立发行。只翻译了标题或简介时填写已有条目的语言资料，不新建表达或发行。
+
+| 已确认的事实 | 建模方式 |
+| --- | --- |
+| 出版社或授权方独立发行译本 | 新建或复用该版 Release，`subjects[].work_id` 指向原 Work。另记录译文 Expression，发行日期、书号、发行方留在 Release 层。 |
+| 第三方翻译、字幕组译文、社区汉化 | 在原 Work 下新建或复用译文 Expression。仅有翻译文件或语言差异时不建 Release 或 Medium。 |
+| 同一版内置多语或追加译文 | 同一 Release 可收录多个 Expression，不按语种复制发行。 |
+
+原文、译文都是 Expression。用 `translation_of` 从译文指向其实际依据的原文表达，译者署名用 `译文 Expression → translated_by → Agent`。多个译者版本分别记录，重印沿用同一份译文时复用表达。章节译文与整本译文要分清层级。原文表达尚未确认时先留空，不能用 Work、Release 或 Medium 代替端点。
+
+Medium 只表示纸质册、光盘或实际数字载体。确认目录后用 `Track.contents[].expression_id` 连接具体译文，不为补齐层级虚构载体或收录位置。
+
 ## 跨媒介落点
 
 | 场景 | 编目 |

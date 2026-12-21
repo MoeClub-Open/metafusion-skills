@@ -4,6 +4,15 @@
 
 ## 上传与封面
 
+在 `scripts/tools` 下执行，上传需要 `storage.asset.upload`。默认只在本机检查文件头、字节数与 SHA-256。
+
+```sh
+node mf-cover.ts --file "IMAGE_PATH"
+node mf-cover.ts --file "IMAGE_PATH" --apply
+```
+
+成功输出的 `picture` 可放入实体的 `pictures[]`，作为主封面时放在首位，默认用途为 `cover_art`。保留现有图片，按实际用途与时段调整。该命令不创建目录绑定、不提交副本。只有已完成且服务端验证过的相同文件才可直接复用。失败时查看 `step`、`status` 和已知的 `asset_id`。
+
 - 主站默认启用 `STORAGE_CATALOG_ASSETS_ONLY=true`，仅接收 `pictures[]` 位图（`image/jpeg`、`image/png`、`image/webp`、`image/avif`、`image/gif`），完成时核验文件头魔数（不符回 `415 unsupported_media_type`）；`initiate` 禁带 `target_entity_id`，公开 `bind`/`unbind` 或非 `cover_image` 用途回 `403 catalog_assets_only`。默认 `picture_role` 含 `key_visual`、`cover_art`、`back_cover`、`booklet`、`disc_art`、`obi`、`packaging`、`poster`、`character_portrait`、`person_portrait`、`logo`、`scene_still`、`event_photo`、`scan`、`screenshot`（以实例 definitions 为准）。
 - 上传封面时 initiate 不传 target_entity_id；可传 binding_role=cover_image 说明用途。完成传输和 complete 后取得 asset_id，初始化成功不等于文件已完成。
 - 把 asset_id 与权威存储内容 URL（实例地址加 `/api/storage/assets/{asset_id}/content`）放入 pictures，经普通工作副本 stage、commit、push/PR merge 保存。stage 自动私有预留，不需要额外预留请求，不改变正式目录或公开封面。
@@ -17,4 +26,9 @@
 
 工作副本预览仅供拥有者和成员；审核者通过 PR 冻结内容或提交自身引用预览，不读取正在编辑的工作副本。读取失败不改用公开绑定或替换 URL 绕过权限。
 
-直传 URL 不携带平台 Bearer/Cookie；上传结果未知时保留 asset_id 并查询，不盲目重传。普通资源文件仍使用各自存储接口和绑定权限。Picture 的 usage_period 表示图片用于实体的事实时段，不是许可期限。
+## 两种传输方式
+
+- `direct_upload_url` 为平台流式接收端点，通常是相对路径 `/api/storage/upload/stream/{asset_id}`。基于实例根地址解析，确认同源且路径与本次资产一致，再携带平台 Bearer 发送原始字节。
+- `presigned_urls` 是对象存储预签名地址，绝不携带平台 Bearer 或 Cookie。两种 PUT 均不跟随重定向。
+
+上传结果未知时保留 asset_id 并查询，不盲目重传。普通资源文件仍使用各自存储接口和绑定权限。Picture 的 usage_period 表示图片用于实体的事实时段，不是许可期限。

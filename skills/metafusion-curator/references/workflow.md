@@ -35,7 +35,18 @@ node mf-workspace.ts push --dir TASK_DIR --clean
 
 ## 退役、恢复与合并
 
-核对[操作权限](endpoint-scope.md)和用户指定的范围。用 `node mf-platform.ts --plan plan.json` 只读预览，工具按页核对指纹。示例计划如下，合并时 `id` 是重复项，`target_id` 是保留项。
+核对[操作权限](endpoint-scope.md)和用户指定范围。在已初始化的副本中，退役实体可以省去单独 checkout。先查看影响，核对后再暂存。
+
+```sh
+node mf-workspace.ts lifecycle --dir TASK_DIR --entity ENTITY_UUID --action delete
+# 核对受影响的实体与关系，确认 blocked=false 后再执行下一条
+node mf-workspace.ts lifecycle --dir TASK_DIR --entity ENTITY_UUID --action delete --stage
+node mf-workspace.ts diff --dir TASK_DIR
+```
+
+恢复时两条命令均改用 `--action restore`。合并时用 `--entity LOSE_UUID --action merge --target-id KEEP_UUID`。每个本地副本只保存最近一次成功预览的必要参数，工具自动分页并携带当时的版本和指纹。操作、目标或副本版本改变后须重新预览。出现 409 时先检查副本状态和差异。暂存不会提交、推送或改变正式目录，接着按上方流程 commit 和 push，合入后生效。
+
+仅查询影响、不关联副本时可用 `node mf-platform.ts --plan plan.json`。示例计划如下，合并时 `id` 是重复项，`target_id` 是保留项。
 
 ```json
 {"action":"entity.lifecycle-impact","id":"<duplicate_uuid>","params":{"action":"merge","target_id":"<keep_uuid>"}}

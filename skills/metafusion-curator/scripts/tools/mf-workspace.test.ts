@@ -85,6 +85,50 @@ async function prepared(t) {
   return f;
 }
 
+for (const action of ["delete", "restore", "merge"]) {
+  test(`lifecycle ${action} requires its own preview and stages only the observed guards`, async t => {
+    const f = await prepared(t);
+    const targetId = action === "merge" ? "30000000-0000-0000-0000-000000000002" : undefined;
+    const opts = { ...f.options, action, targetId, entityIDs: [entityID], requestFn: async (pathname, opts) => {
+      if (!pathname.includes("lifecycle-impact")) return f.requestFn(pathname, opts);
+      const query = new URL(pathname, origin).searchParams;
+      assert.equal(query.get("action"), action);
+      assert.equal(query.get("target_id"), targetId ?? null);
+      return { status: 200, body: { action, entity_id: entityID, target_id: targetId, version: 4, fingerprint: "reviewed",
+        blocked: false, total: 0, limit: 50, offset: 0, items: [] } };
+    } };
+    const stage = { ...opts, stage: true };
+    await assert.rejects(runWorkspace("lifecycle", stage), /matching_lifecycle_preview_required/);
+    assert.equal((await runWorkspace("lifecycle", opts)).outcome, "preview");
+    assert.equal(f.calls.length, 2);
+    assert.equal("items" in f.readState().lifecycle, false);
+    await assert.rejects(runWorkspace("lifecycle", { ...stage, entityIDs: [workspaceID] }), /matching_lifecycle_preview_required/);
+    const expected_version = f.workspace.version;
+    assert.equal((await runWorkspace("lifecycle", stage)).ok, true);
+    assert.equal(f.calls.at(-1).pathname, `/api/catalog/workspaces/${workspaceID}/changes`);
+    assert.equal(f.calls.at(-1).method, "PUT");
+    assert.deepEqual(f.calls.at(-1).body, { expected_version, operations: [{ target: "entity", action, id: entityID,
+      ...(targetId ? { target_id: targetId } : {}), expected_version: 4, impact_fingerprint: "reviewed" }] });
+    assert.equal(f.calls.length, 3);
+    await assert.rejects(runWorkspace("lifecycle", stage), /matching_lifecycle_preview_required/);
+  });
+}
+
+test("a blocked or expired lifecycle preview cannot be staged", async t => {
+  const f = await prepared(t);
+  let blocked = false;
+  const opts = { ...f.options, entityIDs: [entityID], action: "delete", requestFn: async () => ({ status: 200, body: {
+    action: "delete", entity_id: entityID, version: 4, fingerprint: "known", blocked, total: 0, limit: 50, offset: 0, items: [],
+  } }) };
+  assert.ok((await runWorkspace("lifecycle", opts)).ok);
+  await runWorkspace("checkout", { ...f.options, entityIDs: [entityID] });
+  await assert.rejects(runWorkspace("lifecycle", { ...opts, stage: true }), /matching_lifecycle_preview_required/);
+  assert.ok((await runWorkspace("lifecycle", opts)).ok);
+  blocked = true;
+  assert.equal((await runWorkspace("lifecycle", opts)).reason, "lifecycle_blocked");
+  await assert.rejects(runWorkspace("lifecycle", { ...opts, stage: true }), /matching_lifecycle_preview_required/);
+});
+
 test("native rebase preserves an explicit empty replay order and the observed CAS guards", async (t) => {
   const f = await prepared(t);
   const id="30000000-0000-0000-0000-000000000001";

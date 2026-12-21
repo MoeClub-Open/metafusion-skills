@@ -2,6 +2,8 @@
 
 先查实例当前 definitions；种子未提供不等于平台不支持。缺准确落点时记“实体 + 事实 + 缺字段/词项/关系”，不借近似字段填充。
 
+日常编目用 `node mf-definitions.ts read --field creation_form` 查单个字段，或用 `node mf-definitions.ts list --vocabulary picture_role` 查指定词表。两者默认调用 `GET /api/catalog/definitions`。省略 `--field` 可读取完整发布文档。`--admin` 仅供管理配置读取，要求 `catalog.definitions.manage`，此处返回 403 不影响普通查询。修改计划仍由管理接口读取完整配置。
+
 ## 可扩展项
 
 字段、词表、语义关系端点/属性、locator、模板与外部库注册可按授权在 GUI 扩展。词项 upsert 与受支持字段的单项新增可用 `mf-definitions`；其余定义修改按下节操作。

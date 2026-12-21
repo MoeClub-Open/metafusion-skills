@@ -583,14 +583,29 @@ test("successful PUT with incomplete or mismatched readback is partial/unknown, 
 
 test("admin and public reads use distinct endpoints and preserve their response distinction", async () => {
   const mock = fixture();
-  const admin = await readDefinitions({ requestFn: mock.requestFn });
-  const published = await readDefinitions({ public: true, requestFn: mock.requestFn });
+  const published = await readDefinitions({ requestFn: mock.requestFn });
+  assert.deepEqual(mock.calls.map(c => c.pathname), ["/api/catalog/definitions"]);
+  const admin = await readDefinitions({ public: false, requestFn: mock.requestFn });
   assert.equal(admin.mode, "admin");
   assert.equal(admin.definitions.etag, "etag-current");
   assert.equal(published.mode, "public");
   assert.ok(published.definitions.kinds);
   assert.ok(mock.calls.some((call) => call.pathname === "/api/admin/catalog-definitions"));
   assert.ok(mock.calls.some((call) => call.pathname === "/api/catalog/definitions"));
+});
+
+test("field reads select a single published field without admin access", async () => {
+  const mock = fixture();
+  const requestFn = async (pathname, options) => {
+    assert.equal(pathname, "/api/catalog/definitions");
+    const response = await mock.requestFn(pathname, options);
+    response.body.document.fields = { title: {type:"text"}, other: {type:"number"} };
+    return response;
+  };
+  const result = await runCli(["read", "--field", "title"], { requestFn, stdout: { write() {} } });
+  assert.equal(result.mode, "public");
+  assert.deepEqual(result.field, { type: "text" });
+  assert.equal(result.definitions, undefined);
 });
 
 test("CLI help does not read credentials or make requests", () => {
@@ -608,6 +623,11 @@ test("CLI requires an output reservation for apply and never overwrites a plan",
   assert.throws(() => parseArgs(["plan", "plan.json", "--apply"]), /apply_requires_out/);
   assert.throws(() => parseArgs(["plan", "plan.json", "--out", "plan.json"]), /output_must_not_overwrite_plan/);
   assert.equal(parseArgs(["read", "--public"]).public, true);
+  assert.equal(parseArgs(["list"]).public, true);
+  assert.equal(parseArgs(["read"]).public, true);
+  assert.equal(parseArgs(["read", "--admin"]).public, false);
+  assert.throws(() => parseArgs(["list", "--admin", "--public"]), /conflicting_read_modes/);
+  assert.throws(() => parseArgs(["plan", "plan.json", "--admin"]), /invalid_cli_arguments/);
 });
 
 test("CLI dispatches field.create plans to a default preview without PUT", async () => {

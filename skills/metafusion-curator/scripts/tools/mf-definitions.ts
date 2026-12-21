@@ -272,7 +272,8 @@ function summarizeDefinitions(body, vocabularyFilter) {
   return { ok: true, outcome: "read", mode: body.kinds ? "public" : "admin", etag: body.etag ?? null, items };
 }
 
-export async function readDefinitions({ public: publicRead = false, requestFn = apiRequest }: Record<string, any> = {}) {
+// 普通编目只需要已发布定义。管理配置必须显式选择，写入流程仍独立读取管理端。
+export async function readDefinitions({ public: publicRead = true, requestFn = apiRequest }: Record<string, any> = {}) {
   const pathname = publicRead ? PUBLIC_PATH : ADMIN_PATH;
   const result = await call(requestFn, pathname, { method: "GET" });
   if (result.status !== 200) {
@@ -698,11 +699,11 @@ export function usage() {
   return [
     "用法:",
     "  node mf-definitions.ts help",
-    "  node mf-definitions.ts list [--public] [--vocabulary <code>] [--out <json> ]",
-    "  node mf-definitions.ts read [--public] [--out <json>]",
+    "  node mf-definitions.ts list [--public | --admin] [--vocabulary <code>] [--out <json> ]",
+    "  node mf-definitions.ts read [--public | --admin] [--field <code>] [--out <json>]",
     "  node mf-definitions.ts plan <plan.json> [--apply] [--out <result.json>]",
     "",
-    "list/read 默认读取管理端 DefinitionConfig；--public 读取公开投影，不能用作写入源。",
+    "list/read 默认读取已发布定义。--admin 读取管理端 DefinitionConfig，需要 catalog.definitions.manage。公开投影不能用作写入源。",
     "list 的 items[].terms 为带 code 的数组；read 的 definitions.document.vocabularies.<code>.terms 保留按词项码索引的对象。",
     "plan 默认只预览；--apply 单次 PUT，并要求 --out 以独占方式预留结果文件。",
     "词项计划: expected_etag, vocabulary, term_code, term:{names?,enabled?}, edit_note, sources。",
@@ -728,11 +729,16 @@ export function parseArgs(args): Record<string, any> {
   }
   const [command, ...rest] = args;
   if (!["list", "read", "plan"].includes(command)) throw new Error("invalid_cli_arguments");
-  const options = { command, public: false, vocabulary: null, planPath: null, out: null, apply: false };
+  const options = { command, public: true, field: null, vocabulary: null, planPath: null, out: null, apply: false };
+  if (rest.includes("--admin") && rest.includes("--public")) throw new Error("conflicting_read_modes");
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if (arg === "--public" && command !== "plan") options.public = true;
+    if ((arg === "--public" || arg === "--admin") && command !== "plan") options.public = arg === "--public";
     else if (arg === "--apply" && command === "plan") options.apply = true;
+    else if (arg === "--field" && command === "read") {
+      options.field = takeValue(rest, index, arg);
+      index += 1;
+    }
     else if (arg === "--vocabulary" && command === "list") {
       options.vocabulary = takeValue(rest, index, arg);
       index += 1;
@@ -787,6 +793,14 @@ export async function runCli(args = process.argv.slice(2), {
     let result;
     if (options.command === "read") {
       result = await readDefinitions({ public: options.public, requestFn });
+      // 仅裁剪输出，避免把单字段查询结果当成可回写的完整定义文档。
+      if (result.ok && options.field) {
+        const { mode, definitions } = result;
+        const { fields } = definitions.document;
+        result = has(fields, options.field)
+          ? { ok: true, mode, outcome: "read", etag: definitions.etag, code: options.field, field: fields[options.field] }
+          : { ok: false, mode, outcome: "rejected", reason: "unknown_field", code: options.field };
+      }
     } else if (options.command === "list") {
       const read = await readDefinitions({ public: options.public, requestFn });
       result = read.ok ? summarizeDefinitions(read.definitions, options.vocabulary) : read;

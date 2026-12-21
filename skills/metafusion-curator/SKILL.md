@@ -9,6 +9,7 @@ description: 查询和协作编辑 MetaFusion 目录实体、收录与署名关�
 
 - **云端 MCP**：用 `metafusion_reference` 读技能、`metafusion_api_contract` 读当前契约；[云端操作](references/cloud.md)介绍工作副本工具，无需本地运行环境。
 - **本地工具**：`mf-source` 读外部资料、`mf-platform` 读目录、`mf-workspace` 管理服务器副本。见[工具索引](scripts/tools/README.md)与[凭据配置](scripts/README.md)。
+- **常用操作**：`mf-definitions.ts read` 读取已发布字段和词表；[实体退役与恢复](references/workflow.md#退役恢复与合并)用 `mf-workspace.ts lifecycle` 预览，核对后加 `--stage`；[上传封面](references/file-upload.md)用 `mf-cover.ts`。官方独立发行的译本另建 Release，第三方译文归入原作的 Expression，详见[译本归属](references/data-model.md#译本归属)。
 - **写之前必须读过（硬规）**：暂存的内容必须是操作者**逐条读过原文并作出判断**的结果——外部页面、书目库或权利方资料抓回来只供阅读，
   不得把未经阅读核对的抓取结果、模型生成的译名或推测字段直接拼成清单成批提交。条数多不是问题（提交本就不限条数），
   **没人读过才是问题**。译名、职衔署名、关系端点、季归属这四类尤其要对着原文一行行看；读不到依据就留空并在提交说明里写明。

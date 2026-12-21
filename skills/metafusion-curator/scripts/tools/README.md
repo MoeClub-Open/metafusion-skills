@@ -8,7 +8,9 @@
 | 只读目录和当前修订 | `mf-platform` |
 | 副本派生、暂存/提交、合并/变基、撤销/恢复、标签/stash、PR 与历史 | `mf-workspace` |
 | 在副本中暂存单条 Track 收录 | `mf-track-content`，执行仅 stage，随后仍需 commit/push |
-| 词项 upsert 与受控字段新增 | `mf-definitions` |
+| 读取公开字段、词表，管理词项与受控字段 | `mf-definitions`，日常查询用 `read` 或 `list --vocabulary CODE`，管理配置读取加 `--admin` |
+| 实体退役、恢复与合并 | [mf-workspace lifecycle](../../references/workflow.md#退役恢复与合并)，预览后加 `--stage` 暂存 |
+| 封面上传与完成校验 | [mf-cover](../../references/file-upload.md)，`--file IMAGE` 本地检查，`--apply` 上传 |
 | 查重候选与目录快照 | `mf-find-identity`、`mf-catalog-snapshot` |
 | 按需诊断 | `mf-audit`、`mf-check-structure`、`mf-audit-external-links`、`mf-audit-provenance`；不阻止编辑 |
 | 已确认重复的身份合并 | `mf-merge`，默认只读预览，`--apply` 每对实体提交到一个副本 |
@@ -48,7 +50,7 @@ init 创建服务器副本，也可通过 `--workspace UUID` 连接已有副本�
 
 `mf-definitions` 支持词项 upsert 和 `action:"field.create"` 新增字段，不替换已有同码字段；list 字段必须有 items。定价示例见[list-price-field.json](templates/list-price-field.json)。定义默认预览，`--apply` 执行；开关不替代用户授权。
 
-`mf-definitions read --public` 保留原始接口文档，词项位于 `definitions.document.vocabularies.<code>.terms`，是按 code 索引的对象；`list --public` 输出浏览用摘要，`items[].terms` 是带 code 的数组。两者是不同命令的固定输出，读取脚本应选择一种入口，不用双格式兼容猜测。
+`mf-definitions read --field creation_form` 只输出指定字段的定义。`read` 保留完整已发布文档，词项位于 `definitions.document.vocabularies.<code>.terms`，是按 code 索引的对象。`list --vocabulary picture_role` 输出指定词表摘要，`items[].terms` 是带 code 的数组。
 
 `mf-audit-external-links` 按当前外链类型选择 Bangumi 条目、人物、角色或单集接口，并检查 MusicBrainz 普通、发行、录音外链；同一实体的每条匹配外链分别核对。ID 从必填 URL 解析，提供了 external_id 时还须与 URL 一致。`checked` 计外链数，`ok` 仅表示类型和题名线索相符，`identity_verified` 仍为 false；来源不可用列入 unknown，审计不自动修改目录。
 
