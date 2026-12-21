@@ -2,7 +2,7 @@
 
 统一前缀 `/api`。执行前读取目标实例 `/api/openapi.json` 与 `/api/catalog/definitions`；字段、词项和关系码由实例决定。请求使用 `Authorization: Bearer <令牌>` 和 `Content-Type: application/json`，凭据不放进 JSON 文件。
 
-普通编辑只有服务器工作副本这一条路径；来源依据、source_refs、身份查证数组都不是工作副本请求字段。已有真实资料不因协议迁移而清空。
+目录编辑统一走服务器工作副本。来源可选，无需提供 source_refs 或身份查证数组。已有真实资料不因协议迁移而清空。
 
 ## 协作载荷
 
@@ -45,6 +45,20 @@ PUT /api/catalog/workspaces/{id}/changes
 原生 API 的每个 `action:"create"` 都必须带互不重复的 `ref`，关系边也一样；`mf-workspace stage` 自动为缺失的 ref 补名，显式重复名会在发送前报错。需要同批引用时应自行声明有含义的 ref。`$ref` 只能指向同一批里已声明的 ref 名，且该对象必须只有 `$ref` 一个键。
 
 文件若含 `expected_version`，必须与本地已观察到的副本版本一致；工具不会静默覆盖文件中的旧版本后重放。
+
+实体退役、恢复和合并可直接暂存，无需先 checkout 该实体。先调用 `GET /api/catalog/entities/{id}/lifecycle-impact?action=delete&limit=50&offset=0`，检查全部影响，使用返回的 `version` 和 `fingerprint` 作为可选并发保护。外层版本仍对应副本。
+
+```json
+{
+  "expected_version": 7,
+  "operations": [{
+    "target": "entity", "action": "delete", "id": "<entity_uuid>",
+    "expected_version": 3, "impact_fingerprint": "<fingerprint>"
+  }]
+}
+```
+
+恢复已退役实体改用 `action:restore`，合并重复身份改用 `action:merge` 且提供 `target_id`。预览的动作、目标与暂存保持一致。只有这三种实体操作可以在操作顶层传可选的 `sources`。删除关系先 checkout 关系，再暂存 `{"target":"relation","action":"delete","id":"<relation_uuid>"}`。
 
 新建多个关联对象时按依赖顺序声明 ref：
 

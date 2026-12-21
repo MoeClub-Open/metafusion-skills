@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 合并同作用域重复候选（副本并集提交 + 管理员身份合并）。
+// 合并同作用域重复候选（每对候选一次副本提交）。
 //
 // 取代此前三个按批次生成的合并脚本（merge_lossless_union / merge_expression_then_downstream /
 // merge_downstream_dups）——它们 80% 逻辑重复，且各自只认一类清单。
@@ -35,7 +35,7 @@ const usage = [
   "用法：node mf-merge.ts --from-report <report.json> [--kinds a,b] [--apply] [--sources <sources.json>]",
   "      node mf-merge.ts --pairs <pairs.json> [--apply] [--sources <sources.json>]",
   "      node mf-merge.ts --merge <keepId>,<loseId> [--scope <说明>] [--apply] [--sources <sources.json>]",
-  "默认只读预览；--apply 先提交副本并 push，已合入后执行独立管理员身份合并。",
+  "默认只读预览；--apply 将字段补全、冗余关系删除与身份合并一次提交到副本并 push。每对候选单独提交，遇到待审 PR 或未知结果停止。",
 ].join("\n");
 if (argv.includes("--help") || argv.includes("-h")) {
   console.log(usage);
@@ -99,7 +99,7 @@ async function handlePair(kind, keepId, loseId, scopeNote) {
     if (APPLY) {
       saveLog();
       console.error(JSON.stringify({ atomic: false, failedPair: { kind, keepId, loseId }, result: r }, null, 2));
-      throw new Error("合并失败：停止后续批次；检查 completedSteps 与 partial，勿自动重跑写入");
+      throw new Error("已停止后续批次，请核对 applied、pull_request 和 completedSteps，勿自动重跑写入");
     }
   }
   await sleep(80);

@@ -65,7 +65,12 @@ export interface WorkspacePushResult {
 }
 export interface WorkspaceOperation {
   target: "entity" | "relation";
-  action: "create" | "update" | "delete" | "content";
+  action: "create" | "update" | "delete" | "content" | "merge" | "restore";
+  // 实体生命周期操作的版本与指纹来自同一份影响预览，区别于外层副本版本。
+  target_id?: string;
+  expected_version?: number;
+  impact_fingerprint?: string;
+  sources?: JsonObject[];
   id?: string;
   ref?: string;
   document?: JsonObject;

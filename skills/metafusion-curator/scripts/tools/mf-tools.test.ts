@@ -46,7 +46,7 @@ const json = (body, status = 200) =>
   });
 
 function mergeFixture(keep, lose, { keepRels = [], loseRels = [], pushStatus = 200, pending = false,
-  readbackFailure = false, stageStatus = 200, forkVersionChanged = false, lifecycleStatus = 200,
+  readbackFailure = false, stageStatus = 200, forkVersionChanged = false, impactBlocked = false, wrongTarget = false,
   pushThrows = false } = {}) {
   const calls = [];
   let currentKeep = structuredClone(keep), workspace, commit;
@@ -57,8 +57,7 @@ function mergeFixture(keep, lose, { keepRels = [], loseRels = [], pushStatus = 2
     calls.push({ path, method, body });
     if (path === "/api/catalog/workspaces" && method === "POST") {
       workspace = { id: "workspace", version: 1, head_commit_id: null, objects: [
-        { target: "entity", id: keep.id, base_version: keep.version + (forkVersionChanged ? 1 : 0), document: keep },
-        { target: "entity", id: lose.id, base_version: lose.version, document: lose },
+        ...body.entity_ids.map((id) => ({ target: "entity", id, base_version: keep.version + (forkVersionChanged ? 1 : 0), document: keep })),
         ...loseRels.map((r) => ({ target: "relation", id: r.id, base_version: r.version, document: r })),
       ] };
       return json(workspace, 201);
@@ -87,7 +86,13 @@ function mergeFixture(keep, lose, { keepRels = [], loseRels = [], pushStatus = 2
       return json({ applied: true, workspace, commits: [commit], pull_request: null });
     }
     if (path === "/api/catalog/workspaces/workspace") return json(workspace);
-    if (path.endsWith("/lifecycle")) return json(lifecycleStatus === 200 ? { ...lose, state: "merged", redirect_id: keep.id } : { error: "forbidden" }, lifecycleStatus);
+    if (path.endsWith(`${lose.id}/lifecycle-impact`)) {
+      assert.equal(method, "GET");
+      assert.equal(new URL(url).searchParams.get("target_id"), keep.id);
+      return json({ entity_id: lose.id, action: "merge", target_id: keep.id, version: lose.version,
+        fingerprint: "checked", blocked: impactBlocked, items: [], total: 0, limit: 50, offset: 0 });
+    }
+    if (path.endsWith(`${lose.id}/resolve`)) return json(wrongTarget ? lose : currentKeep);
     if (path.endsWith(`${keep.id}/links`)) return linkPage(keep.id, keepRels);
     if (path.endsWith(`${lose.id}/links`)) return linkPage(lose.id, loseRels);
     if (path.endsWith(`/${keep.id}`)) return readbackFailure && currentKeep.version > keep.version ? json({ error: "forbidden" }, 403) : json(currentKeep);
@@ -97,12 +102,12 @@ function mergeFixture(keep, lose, { keepRels = [], loseRels = [], pushStatus = 2
   return calls;
 }
 
-test("缺来源和查证记录不阻断副本提交或管理员身份合并", async () => {
+test("缺来源和查证记录不阻断副本提交或身份合并", async () => {
   const keep = entity("keep"), lose = entity("lose", { attributes: { language: "ja" } });
   const calls = mergeFixture(keep, lose);
   const result = await mergeEntity({ kind: "work", keep, lose, dryRun: false });
   assert.equal(result.ok, true);
-  assert.deepEqual(result.completedSteps, ["workspace_created", "staged", "committed", "workspace_merged", "lifecycle"]);
+  assert.deepEqual(result.completedSteps, ["workspace_created", "staged", "committed", "workspace_merged", "verified"]);
   assert.ok(calls.filter((c) => c.method !== "GET").every((c) => !Object.hasOwn(c.body, "sources")));
   assert.equal(calls.some((c) => c.path.endsWith("/candidates")), false);
   assert.equal(calls.some((c) => c.path === "/api/catalog/commits"), false);
@@ -129,51 +134,83 @@ test("并集及删除冗余边在同一副本一次暂存提交，不走旧写AP
   assert.equal(result.ok, true);
   assert.equal(result.edgeDeletes, 1);
   const operations = calls.find((c) => c.path.endsWith("/changes")).body.operations;
-  assert.equal(operations.length, 2);
+  assert.equal(operations.length, 3);
+  assert.equal(result.atomic, true);
+  assert.deepEqual(operations[2], { target: "entity", action: "merge", id: lose.id, target_id: keep.id,
+    expected_version: lose.version, impact_fingerprint: "checked" });
+  assert.equal(calls.some((c) => c.path.endsWith("/lifecycle")), false);
   assert.deepEqual(operations[1], { target: "relation", action: "delete", id: "lose-edge" });
   assert.equal(calls.some((c) => c.method === "DELETE" || c.method === "PUT" && !c.path.endsWith("/changes")), false);
 });
 
-test("PR待合入、真实冲突、暂存失败或未知push均停止生命周期，写入不重放", async () => {
+test("PR待合入、真实冲突、暂存失败或未知push均停止后续操作，写入不重放", async () => {
   const keep = entity("keep"), lose = entity("lose", { attributes: { language: "ja" } });
-  for (const options of [{ pending: true }, { pushStatus: 409 }, { stageStatus: 409 }, { pushThrows: true }]) {
+  for (const options of [{ pending: true }, { pushStatus: 409 }, { stageStatus: 409 }, { stageStatus: 403 }, { pushThrows: true }]) {
     const calls = mergeFixture(keep, lose, options);
     const result = await mergeEntity({ kind: "work", keep, lose, dryRun: false });
     assert.equal(result.ok, false);
     assert.equal(result.partial, false);
     assert.equal(calls.some((c) => c.path.endsWith("/lifecycle")), false);
     assert.ok(calls.filter((c) => c.path.endsWith("/push")).length <= 1);
-    if (options.pending) { assert.equal(result.reason, "pull_request_open_stop_merge"); assert.equal(result.applied, false); }
+    if (options.pending) { assert.equal(result.reason, "pull_request_open"); assert.equal(result.applied, false); }
   }
 });
 
-test("正式目录已合入后回读失败或生命周期失败明确报告部分完成", async () => {
+test("已合入后回读失败或重定向错误保留合入回执，不报部分成功", async () => {
   const keep = entity("keep"), lose = entity("lose", { attributes: { language: "ja" } });
-  for (const options of [{ readbackFailure: true }, { lifecycleStatus: 403 }]) {
+  for (const options of [{ readbackFailure: true }, { wrongTarget: true }]) {
     const calls = mergeFixture(keep, lose, options);
     const result = await mergeEntity({ kind: "work", keep, lose, dryRun: false });
     assert.equal(result.ok, false);
-    assert.equal(result.partial, true);
-    assert.equal(result.atomic, false);
+    assert.equal(result.partial, false);
+    assert.equal(result.atomic, true);
     assert.equal(result.applied, true);
     assert.ok(result.completedSteps.includes("workspace_merged"));
-    assert.equal(result.completedSteps.includes("lifecycle"), false);
+    assert.equal(result.completedSteps.includes("verified"), false);
     if (options.readbackFailure) assert.equal(calls.some((c) => c.path.endsWith("/lifecycle")), false);
   }
 });
 
-test("dry-run只读且无来源门槛；无事实并集时仅执行独立管理员生命周期动作", async () => {
+test("dry-run 只读；仅合并时无需普通实体编辑权限，来源可选", async () => {
   const keep = entity("keep"), lose = entity("lose");
   let calls = mergeFixture(keep, lose);
   const preview = await mergeEntity({ kind: "work", keep, lose });
   assert.equal(preview.ok, true);
-  assert.deepEqual(preview.operations, []);
+  assert.deepEqual(preview.operations, [{ target: "entity", action: "merge", id: lose.id, target_id: keep.id,
+    expected_version: lose.version, impact_fingerprint: "checked" }]);
   assert.ok(calls.every((c) => c.method === "GET"));
   calls = mergeFixture(keep, lose);
-  const applied = await mergeEntity({ kind: "work", keep, lose, dryRun: false });
+  const applied = await mergeEntity({ kind: "work", keep, lose, dryRun: false, sources });
   assert.equal(applied.ok, true);
-  assert.equal(calls.filter((c) => c.method !== "GET").length, 1);
-  assert.ok(calls.find((c) => c.method === "POST").path.endsWith("/lifecycle"));
+  assert.deepEqual(calls.find((c) => c.path.endsWith("/workspaces")).body.entity_ids, []);
+  assert.deepEqual(calls.find((c) => c.path.endsWith("/changes")).body.operations, [{ ...preview.operations[0], sources }]);
+  assert.equal(calls.filter((c) => c.method !== "GET").length, 4);
+  assert.equal(calls.some((c) => c.path.endsWith("/lifecycle")), false);
+});
+
+test("可选字段为空时允许只合并，间接引用不作为重复边删除", async () => {
+  const keep = entity("keep", { external_links: null, pictures: null });
+  const lose = entity("lose", { external_links: [], pictures: [] });
+  const via = { target_id: "peer", source_id: "other", type: "credit_for", version: 1, attributes: {} };
+  const calls = mergeFixture(keep, lose, { keepRels: [{ ...via, id: "k" }], loseRels: [{ ...via, id: "l" }] });
+  const result = await mergeEntity({ kind: "work", keep, lose });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.operations.map((op) => op.action), ["merge"]);
+  assert.ok(calls.every((c) => c.method === "GET"));
+});
+
+test("影响受阻或关系位置冲突时只读停止", async () => {
+  const keep = entity("keep"), lose = entity("lose");
+  const edge = { target_id: "peer", type: "credit_for", version: 1, attributes: {} };
+  for (const options of [{ impactBlocked: true }, {
+    keepRels: [{ ...edge, id: "k", source_id: keep.id, position: 1 }],
+    loseRels: [{ ...edge, id: "l", source_id: lose.id, position: 2 }],
+  }]) {
+    const calls = mergeFixture(keep, lose, options);
+    const result = await mergeEntity({ kind: "work", keep, lose, dryRun: false });
+    assert.equal(result.reason, options.impactBlocked ? "lifecycle_blocked" : "relation_position_conflict");
+    assert.ok(calls.every((c) => c.method === "GET"));
+  }
 });
 
 test("外链并集冲突、不同身份与不同方向关系均不静默抹平", async () => {
@@ -189,10 +226,14 @@ test("外链并集冲突、不同身份与不同方向关系均不静默抹平",
   assert.ok(calls.every((c) => c.method === "GET"));
 });
 
-test("收录并集保留同一表达的不同定位并避免位置冲突", () => {
+test("收录并集保留不同位置和来源，冲突不会静默改号", () => {
   const first = { expression_id: "expr", position: 1, locator: { relative_to: "track", time_start_ms: 0 } };
   const second = { expression_id: "expr", position: 1, locator: { relative_to: "track", time_start_ms: 1000 } };
-  const result = unionInto({ contents: [first] }, { contents: [second] }, { kind: "track" });
+  const conflict = unionInto({ contents: [first] }, { contents: [second] }, { kind: "track" });
+  assert.deepEqual(conflict.conflicts, ["contents.position.1"]);
+  const result = unionInto({ contents: [first] }, { contents: [{ ...second, position: 2 }, { ...first, sources }] }, { kind: "track" });
+  assert.deepEqual(result.entity.contents[0].sources, sources);
+  assert.equal(Object.hasOwn(first, "sources"), false);
   assert.deepEqual(result.entity.contents.map((c) => c.locator.time_start_ms), [0, 1000]);
   assert.equal(new Set(result.entity.contents.map((c) => c.position)).size, 2);
   assert.equal(second.position, 1);

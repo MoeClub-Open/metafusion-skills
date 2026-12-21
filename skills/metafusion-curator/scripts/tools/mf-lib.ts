@@ -14,6 +14,7 @@
 import { request, listAll } from "../metafusion-api.ts";
 
 import { randomUUID } from "node:crypto";
+import { runPlan } from "./mf-platform.ts";
 import { diffDocument } from "./mf-workspace.ts";
 import { readEntityLinks } from "./mf-links.ts";
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -282,24 +283,30 @@ export function unionInto(keep, lose, { kind }: Record<string, any> = {}) {
 
   let contents = keep.contents;
   if (kind === "track") {
-    contents = [...(keep.contents ?? [])];
+    contents = structuredClone(keep.contents ?? []);
     for (const c of lose.contents ?? []) {
       const existing = contents.find(
         (x) =>
           x.expression_id === c.expression_id && j(x.locator) === j(c.locator),
       );
       if (existing) {
-        if (j(existing.attributes) !== j(c.attributes))
+        if (existing.position !== c.position) conflicts.push(`contents.${c.expression_id}.position`);
+        if (j(existing.attributes ?? {}) !== j(c.attributes ?? {}))
           conflicts.push(`contents.${c.expression_id}.attributes`);
+        // 同一切片的来源由目录合并器保留，按完整来源判断重复。
+        for (const source of c.sources ?? []) {
+          existing.sources ??= [];
+          if (!existing.sources.some((s) => j(s) === j(source))) existing.sources.push(source);
+        }
         continue;
       }
-      const added = structuredClone(c);
-      if (contents.some((x) => x.position === added.position)) {
-        added.position =
-          Math.max(0, ...contents.map((x) => Number(x.position) || 0)) + 1;
+      if (contents.some((x) => x.position === c.position)) {
+        conflicts.push(`contents.position.${c.position}`);
+        continue;
       }
-      contents.push(added);
+      contents.push(structuredClone(c));
     }
+    contents.sort((a, b) => a.position - b.position);
     if (j(contents) !== j(keep.contents ?? [])) changes.push("contents+");
   }
 
@@ -317,8 +324,8 @@ export function unionInto(keep, lose, { kind }: Record<string, any> = {}) {
 }
 
 /**
- * 合并重复身份属于管理员生命周期动作。预合并事实和冗余边先在同一服务器副本
- * 暂存、提交、push；只有已应用时才继续身份合并。二者不是跨服务原子事务。
+ * 每对实体先核对正式目录影响范围，再把字段、冗余关系和身份合并保存到同一次提交。
+ * 只有目录合入是原子的。合入后回读失败仍须保留已应用回执。
  * pending PR、冲突或未知结果都会停止，不自动重放写入；来源仅为可选元数据。
  */
 export async function mergeEntity({
@@ -329,14 +336,15 @@ export async function mergeEntity({
   const completedSteps = [];
   let mainChanged = false, workspaceID, commitID;
   const result = (ok, reason, extra = {}) => ({
-    ok, reason, changes, conflicts, edgeDeletes, atomic: false,
-    partial: !ok && mainChanged, completedSteps: [...completedSteps],
+    ok, reason, changes, conflicts, edgeDeletes, atomic: true,
+    partial: false, completedSteps: [...completedSteps],
     ...(workspaceID ? { workspace_id: workspaceID } : {}),
     ...(commitID ? { commit_id: commitID } : {}), ...extra,
   });
   const readEntity = async (id) => {
     const r = await requestFn(`/api/catalog/entities/${encodeURIComponent(id)}`);
     if (r.status !== 200) throw new Error(`entity_read_failed:${r.status}`);
+    if (r.body?.id !== id || !Number.isSafeInteger(r.body?.version)) throw new Error("entity_receipt_invalid");
     return r.body;
   };
   const write = (pathname, method, body) => requestFn(pathname, { method, body, tries: 1 });
@@ -348,7 +356,8 @@ export async function mergeEntity({
   if (!keep?.id || !lose?.id || keep.id === lose.id) return result(false, "invalid_merge_pair");
   try {
     const [currentKeep, currentLose] = await Promise.all([readEntity(keep.id), readEntity(lose.id)]);
-    if (currentLose.state === "merged") return result(true, "already-merged");
+    if (currentLose.state === "merged") return currentLose.redirect_id === keep.id
+      ? result(true, "already-merged") : result(false, "merge_target_changed");
     if (currentKeep.version !== keep.version || currentLose.version !== lose.version)
       return result(false, "version_conflict: 回读后重新计算并集");
     if (kind !== currentKeep.kind || kind !== currentLose.kind ||
@@ -365,78 +374,92 @@ export async function mergeEntity({
     changes = union.changes;
     conflicts = union.conflicts;
     if (conflicts.length) return result(false, "field_conflict: 不自动丢弃不同值");
-    const patch = diffDocument(currentKeep, { ...currentKeep, ...union.entity }, "entity");
+    const preview = await runPlan({
+      action: "entity.lifecycle-impact", id: lose.id, params: { action: "merge", target_id: keep.id },
+    }, { requestFn });
+    if (!preview.ok || !("data" in preview)) return result(false, preview.reason, { applied: false });
+    const impact = preview.data;
+    if (impact.version !== currentLose.version) return result(false, "version_conflict: 预览时源实体已改变");
+    if (impact.blocked) return result(false, "lifecycle_blocked", { applied: false, impact });
+    // 防止保留方在初始读取与预览之间被修改。之后的变化交由服务端指纹检查。
+    if ((await readEntity(keep.id)).version !== currentKeep.version)
+      return result(false, "version_conflict: 预览时保留实体已改变");
+    // 收录合并由服务端按切片校验并保留来源，客户端不复制或重排正式收录。
+    const desired = { ...currentKeep };
+    for (const [field, value] of Object.entries(union.entity)) {
+      // 未提供的可选字段与空集合等价，避免仅因标准化空值而要求实体编辑权限。
+      if (field !== "contents" && Object.keys(value).length) desired[field] = value;
+    }
+    const patch = diffDocument(currentKeep, desired, "entity");
     const links = await Promise.all([readEntityLinks(keep.id, { requestFn }), readEntityLinks(lose.id, { requestFn })]);
-    const edges = links.map((page) => page.items.filter((l) => l.class === "semantic").map((l) => ({
+    const edges = links.map((page) => page.items.filter((l) => l.class === "semantic" &&
+      (l.source_id === page.subject_id || l.target_id === page.subject_id)).map((l) => ({
       id: l.key, version: l.version, type: l.rule_code.slice("relation:".length),
       source_id: l.source_id, target_id: l.target_id, position: l.position, attributes: l.attributes ?? {},
     })));
     const key = (r, self) => `${r.source_id === self ? "out" : "in"}|${r.type}|${r.source_id === self ? r.target_id : r.source_id}|${j(r.attributes)}`;
-    const keepSet = new Set(edges[0].map((r) => key(r, keep.id)));
+    const keepSet = new Map(edges[0].map((r) => [key(r, keep.id), r]));
     const duplicateEdges = edges[1].filter((r) => keepSet.has(key(r, lose.id)));
+    if (duplicateEdges.some((r) => keepSet.get(key(r, lose.id)).position !== r.position))
+      return result(false, "relation_position_conflict");
     if (edges[1].some((r) => (r.source_id === lose.id ? keep.id : r.source_id) === (r.target_id === lose.id ? keep.id : r.target_id)))
       return result(false, "merge_would_create_self_loop");
     if (duplicateEdges.some((r) => !r.id || !Number.isInteger(r.version))) return result(false, "invalid_relation_version");
     const operations = [
       ...(patch.length ? [{ target: "entity", action: "update", id: keep.id, patch }] : []),
       ...duplicateEdges.map((r) => ({ target: "relation", action: "delete", id: r.id })),
+      { target: "entity", action: "merge", id: lose.id, target_id: keep.id,
+        expected_version: impact.version, impact_fingerprint: impact.fingerprint,
+        ...(sources.length ? { sources } : {}) },
     ];
+    if (operations.length > 100) return result(false, "stage_limit_exceeded");
     const message = `合并重复（${relationType}）：${scopeNote || kind}；保留 ${keep.id}，归并 ${lose.id}`;
-    if (dryRun) return result(true, "dry-run", { operations, plannedEdgeDeletes: duplicateEdges.length });
-    if (operations.length) {
-      let workspace = checkWrite(await write("/api/catalog/workspaces", "POST", {
-        name: message, entity_ids: [keep.id, lose.id], relation_ids: duplicateEdges.map((r) => r.id),
-      }), "workspace_create");
-      workspaceID = workspace?.id;
-      if (!workspaceID || !Number.isInteger(workspace.version) || !Array.isArray(workspace.objects))
-        return result(false, "workspace_receipt_invalid", { applied: false });
-      completedSteps.push("workspace_created");
-      const expectedObjects = [
-        { target: "entity", id: keep.id, version: currentKeep.version },
-        { target: "entity", id: lose.id, version: currentLose.version },
-        ...duplicateEdges.map((r) => ({ target: "relation", id: r.id, version: r.version })),
-      ];
-      if (expectedObjects.some((o) => workspace.objects.find((x) => x.target === o.target && x.id === o.id)?.base_version !== o.version))
-        return result(false, "version_conflict: fork基线已改变", { applied: false });
-      const root = `/api/catalog/workspaces/${encodeURIComponent(workspaceID)}`;
-      const staged = checkWrite(await write(`${root}/changes`, "PUT", { expected_version: workspace.version, operations }), "workspace_stage");
-      workspace = staged?.workspace;
-      if (!workspace || workspace.id !== workspaceID || !Number.isInteger(workspace.version))
-        return result(false, "workspace_receipt_invalid", { applied: false });
-      completedSteps.push("staged");
-      commitID = randomUUID();
-      const commit = checkWrite(await write(`${root}/commits`, "POST", { id: commitID, expected_version: workspace.version, message }), "workspace_commit");
-      if (commit?.id !== commitID || commit.workspace_id !== workspaceID)
-        return result(false, "commit_receipt_invalid", { applied: false });
-      completedSteps.push("committed");
-      const refreshed = await requestFn(root);
-      if (refreshed.status !== 200 || refreshed.body?.head_commit_id !== commitID)
-        return result(false, "workspace_head_unverified", { applied: false });
-      workspace = refreshed.body;
-      const pushed = checkWrite(await write(`${root}/push`, "POST", {
-        expected_version: workspace.version, expected_head: commitID, title: message,
-      }), "workspace_push");
-      if (pushed?.applied === false && pushed?.pull_request?.id)
-        return result(false, "pull_request_open_stop_merge", { applied: false, pull_request: pushed.pull_request });
-      if (pushed?.applied !== true) return result(false, "push_receipt_invalid", { applied: null });
-      mainChanged = true;
-      completedSteps.push("workspace_merged");
-      edgeDeletes = duplicateEdges.length;
-      const readback = await readEntity(keep.id);
-      if (Object.entries(union.entity).some(([k, v]) => j(readback[k]) !== j(v)))
-        return result(false, "readback_mismatch: 停止身份合并", { applied: true });
-    }
-    const current = await readEntity(lose.id);
-    if (current.version !== currentLose.version || current.state !== "active")
-      return result(false, "version_conflict: 合并前对象已改变", { applied: mainChanged });
-    const lifecycle = await write(`/api/catalog/entities/${encodeURIComponent(lose.id)}/lifecycle`, "POST", {
-      expected_version: current.version, target_id: keep.id, edit_note: message,
-      ...(sources.length ? { sources } : {}),
-    });
-    const merged = checkWrite(lifecycle, "lifecycle");
-    if (lifecycle.status !== 200 || merged?.state !== "merged" || merged.redirect_id !== keep.id)
-      return result(false, "lifecycle_receipt_invalid", { applied: mainChanged ? true : null });
-    completedSteps.push("lifecycle");
+    if (dryRun) return result(true, "dry-run", { operations, impact, plannedEdgeDeletes: duplicateEdges.length });
+    let workspace = checkWrite(await write("/api/catalog/workspaces", "POST", {
+      name: message, entity_ids: patch.length ? [keep.id] : [], relation_ids: duplicateEdges.map((r) => r.id),
+    }), "workspace_create");
+    workspaceID = workspace?.id;
+    if (!workspaceID || !Number.isInteger(workspace.version) || !Array.isArray(workspace.objects ?? []))
+      return result(false, "workspace_receipt_invalid", { applied: false });
+    completedSteps.push("workspace_created");
+    const expectedObjects = [
+      ...(patch.length ? [{ target: "entity", id: keep.id, version: currentKeep.version }] : []),
+      ...duplicateEdges.map((r) => ({ target: "relation", id: r.id, version: r.version })),
+    ];
+    if (expectedObjects.some((o) => workspace.objects?.find((x) => x.target === o.target && x.id === o.id)?.base_version !== o.version))
+      return result(false, "version_conflict: fork基线已改变", { applied: false });
+    const root = `/api/catalog/workspaces/${encodeURIComponent(workspaceID)}`;
+    const staged = checkWrite(await write(`${root}/changes`, "PUT", { expected_version: workspace.version, operations }), "workspace_stage");
+    workspace = staged?.workspace;
+    if (!workspace || workspace.id !== workspaceID || !Number.isInteger(workspace.version))
+      return result(false, "workspace_receipt_invalid", { applied: false });
+    completedSteps.push("staged");
+    commitID = randomUUID();
+    const commit = checkWrite(await write(`${root}/commits`, "POST", { id: commitID, expected_version: workspace.version, message }), "workspace_commit");
+    if (commit?.id !== commitID || commit.workspace_id !== workspaceID)
+      return result(false, "commit_receipt_invalid", { applied: false });
+    completedSteps.push("committed");
+    const refreshed = await requestFn(root);
+    if (refreshed.status !== 200 || refreshed.body?.id !== workspaceID ||
+        refreshed.body?.head_commit_id !== commitID || !Number.isInteger(refreshed.body.version))
+      return result(false, "workspace_head_unverified", { applied: false });
+    workspace = refreshed.body;
+    const pushed = checkWrite(await write(`${root}/push`, "POST", {
+      expected_version: workspace.version, expected_head: commitID, title: message,
+    }), "workspace_push");
+    if (pushed?.applied === false && pushed?.pull_request?.id)
+      return result(false, "pull_request_open", { applied: false, pull_request: pushed.pull_request });
+    if (pushed?.applied !== true) return result(false, "push_receipt_invalid", { applied: null });
+    mainChanged = true;
+    completedSteps.push("workspace_merged");
+    edgeDeletes = duplicateEdges.length;
+    const readback = await readEntity(keep.id);
+    if (Object.entries(union.entity).some(([k, v]) => j(readback[k] ?? (Array.isArray(v) ? [] : {})) !== j(v)))
+      return result(false, "readback_mismatch: 合入后字段与预期不一致", { applied: true });
+    const resolved = await requestFn(`/api/catalog/entities/${encodeURIComponent(lose.id)}/resolve`);
+    if (resolved.status !== 200 || resolved.body?.id !== keep.id || resolved.body?.state !== "active")
+      return result(false, "merge_redirect_unverified", { applied: true });
+    completedSteps.push("verified");
     return result(true, "merged", { applied: true });
   } catch (error) {
     return result(false, String(error?.message ?? error), { applied: mainChanged ? true : null });

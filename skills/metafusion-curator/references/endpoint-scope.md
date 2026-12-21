@@ -17,7 +17,8 @@
 - 公共正常实体按可见性读取，列表不含 deleted/merged。历史 ID 用 `/api/catalog/entities/{id}/resolve`，完整 canonical entity 与 aliases 用 `/api/catalog/entities/{id}/identity`；统一事件时间线、按时点状态重建、两时点对比与范围图片分别读 `/api/catalog/entities/{id}/timeline`、`/api/catalog/entities/{id}/as-of`、`/api/catalog/entities/{id}/compare` 与 `/api/catalog/entities/{id}/pictures`。
 - 编辑使用 `/api/catalog/workspaces`，创建副本后 checkout、changes、commits、push/rebase；普通用户 push 发 PR，`catalog.review.bypass` 允许直接合入，`catalog.review.manage` 允许合并 PR。
 - 副本成员可共同编辑副本，但不能扩大其正式目录编辑权限。私有副本和未合入记录不会因为公开个人主页而变为公开。
-- 生命周期、definitions、货架、外部库注册与文件操作使用独立权限，不在副本提交中冒充跨服务原子操作。
+- 实体退役、合并、恢复和关系删除分别需要 `catalog.entity.delete`、`catalog.entity.merge`、`catalog.entity.restore`、`catalog.relation.delete`。PAT 和 MCP 可显式申请各项操作，旧凭据不自动增加权限。站内 `catalog.lifecycle.manage` 覆盖这四项，委托时只勾选所需的具体权限。
+- `catalog.entity.edit` 允许创建和编辑实体（含增删 Track 收录），`catalog.relation.edit` 允许创建和修改关系。两者均不包含删除正式实体或关系。定义、货架、外部库注册与文件操作独立于副本。
 - `/api/external-sources` 及 query 是外部资料只读适配器，不能直接导入写库。`/api/exchange/entities/{id}` 是快照导出。
 - 公开契约读 `/api/openapi.json`；交互式 `/api/docs`、`/api/swagger` 按部署的管理权限开放，不从页面不可访问推断 API 未提供。
 

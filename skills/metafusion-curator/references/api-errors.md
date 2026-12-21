@@ -20,7 +20,9 @@
 | `invalid_source` / `invalid_picture` | 提供了元数据时修正其形状；来源本身可省略，不编造来源以通过校验 |
 | `catalog_assets_only` / `unsupported_media_type` | 实例仅托管目录位图（JPEG/PNG/WebP/AVIF/GIF 且验魔数）；去掉 `target_entity_id` 与公开 `bind`，经副本 `pictures[]` 提交 |
 | `invalid_external_key` / `invalid_external_category` / `invalid_external_link` / `invalid_external_id` | 读取 `/api/catalog/external-databases` 核启用平台码、适用实体 kind 与标识正则；确保每项提供合法 `url` |
-| `use_lifecycle_endpoint` | 已生效实体删除/身份合并是独立治理操作，不伪装成普通事实修改 |
+| `version_conflict` / `lifecycle_impact_conflict` | 409，实体版本或影响范围已改变，重新预览并核对影响，不替换指纹盲目重放 |
+| `lifecycle_blocked` / `lifecycle_dirty` | 核对受影响记录和副本内的其他修改，解决冲突后再暂存 |
+| `invalid_operation` | 核对动作与字段，只有实体合并带 `target_id`，预览指纹仅用于实体生命周期操作 |
 | `forbidden` / `authentication_required` / `invalid_token` | 分别核任务权限、登录和凭据 scopes；读接口可匿名成功，不证明令牌有效 |
 | `auth_unavailable` / `transaction_busy` | 依赖故障，遵守 Retry-After；先确定未知写结果，不通过更换令牌或新 ID 掩盖 |
 | `rate_limited` | 按 Retry-After 降低频率，不开更多 Agent 绕过同一账号预算 |

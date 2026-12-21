@@ -33,7 +33,17 @@ node mf-workspace.ts push --dir TASK_DIR --clean
 - `pr-list`、`pr-get --pr UUID` 查看 PR，`pr-edit --pr UUID --file patch.json` 更新标题或状态，有审核权限的用户用 `pr-merge --pr UUID` 合并。作者与合并者分开记录，关闭 PR 不改变正式目录。
 - `applied=true` 才表示正式目录已更新。合入后回读相关实体、关系与收录；个人主页只把实际合入的提交计作公开目录贡献。
 
-实体删除/身份合并、定义管理和文件管理仍是各自的治理操作，不能声称它们与目录副本跨服务原子提交。
+## 退役、恢复与合并
+
+核对[操作权限](endpoint-scope.md)和用户指定的范围。用 `node mf-platform.ts --plan plan.json` 只读预览，工具按页核对指纹。示例计划如下，合并时 `id` 是重复项，`target_id` 是保留项。
+
+```json
+{"action":"entity.lifecycle-impact","id":"<duplicate_uuid>","params":{"action":"merge","target_id":"<keep_uuid>"}}
+```
+
+退役与恢复分别传 `params.action=delete` 或 `restore`，省略 `target_id`。退役会移除以该实体为端点的关系。恢复需要当前退役版本的合入前快照，仅同时恢复当时由该实体退役移除的关系。确认 `blocked=false`、身份方向、影响范围与版本后，按[载荷](api-templates.md#协作载荷)暂存并提交。若预览不可用或已过期，核对实例契约，重新读取。删除关系使用关系 ID，移除单条 Track 收录用 `content_change.action=delete`，两者不能互换。
+
+`mf-merge.ts --merge KEEP_UUID,LOSE_UUID` 默认只读，核对方向与字段冲突后才用 `--apply`。同一对的字段补全、冗余关系删除和实体合并共用一次提交。遇到 PR 先等待处理，未知结果按原副本和提交回读，勿重复 push。合入后核对旧 ID 的 `/resolve` 结果。定义管理和文件操作独立于目录副本。
 
 ## 并发、冲突与恢复
 

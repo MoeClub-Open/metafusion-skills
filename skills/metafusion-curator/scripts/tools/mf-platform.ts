@@ -16,6 +16,7 @@ const ACTIONS = [
   "entity.list",
   "entity.stats",
   "entity.resolve",
+  "entity.lifecycle-impact",
   "entity.current-revision",
   "entity.links",
   "entity.occurrences",
@@ -43,7 +44,7 @@ export function listOperations() {
   return ACTIONS.map((action) => ({
     action,
     mode: "read",
-    paginated: action === "entity.list" || action === "entity.links",
+    paginated: ["entity.list", "entity.links", "entity.lifecycle-impact"].includes(action),
   }));
 }
 export function schemaFor(action?: string) {
@@ -58,7 +59,7 @@ export function schemaFor(action?: string) {
         ? []
         : a === "entity.batch"
           ? ["ids"]
-          : ["id"]),
+          : a === "entity.lifecycle-impact" ? ["id", "params"] : ["id"]),
     ],
     properties: {
       action: { const: a },
@@ -84,6 +85,20 @@ export function schemaFor(action?: string) {
                   items: { type: "string", minLength: 1 },
                 },
               }
+            : a === "entity.lifecycle-impact"
+              ? {
+                  id: { type: "string", minLength: 1 },
+                  params: {
+                    type: "object", additionalProperties: false, required: ["action"],
+                    properties: {
+                      action: { enum: ["delete", "restore", "merge"] },
+                      target_id: { type: "string", minLength: 1 },
+                    },
+                    if: { properties: { action: { const: "merge" } } },
+                    then: { required: ["target_id"] },
+                    else: { not: { required: ["target_id"] } },
+                  },
+                }
             : a === "entity.links"
               ? {
                   id: { type: "string", minLength: 1 },
@@ -114,7 +129,7 @@ export function validatePlan(plan) {
       ? ["action", "params", "limit"]
       : plan.action === "entity.batch"
         ? ["action", "ids"]
-        : plan.action === "entity.links"
+        : ["entity.links", "entity.lifecycle-impact"].includes(plan.action)
           ? ["action", "id", "params"]
       : ["definitions", "contract", "entity.stats"].includes(plan.action)
         ? ["action"]
@@ -134,6 +149,15 @@ export function validatePlan(plan) {
       plan.ids.some((id) => typeof id !== "string" || !id.trim())
     )
       return "invalid_batch_ids";
+  }
+  if (plan.action === "entity.lifecycle-impact") {
+    const p = plan.params;
+    if (!record(p) || Object.keys(p).some((k) => !["action", "target_id"].includes(k)) ||
+        !["delete", "restore", "merge"].includes(p.action) ||
+        (p.action === "merge"
+          ? typeof p.target_id !== "string" || !p.target_id.trim() || p.target_id === plan.id
+          : p.target_id !== undefined))
+      return "invalid_lifecycle_params";
   }
   if (plan.action === "entity.links") {
     const bad = validateLinkParams(plan.params);
@@ -176,10 +200,37 @@ function failure(r) {
     httpStatus: r.status,
   };
 }
+// 不能把来自不同目录版本的分页结果拼成一次已核对的预览。
+async function lifecycleImpact(plan, requestFn) {
+  const items = [];
+  let first;
+  do {
+    const query = new URLSearchParams({ ...plan.params, limit: "50", offset: String(items.length) });
+    const r = await read(requestFn, entityPath(plan.id, `/lifecycle-impact?${query}`));
+    if (r.status !== 200) return failure(r);
+    const page = r.body;
+    if (!record(page) || page.entity_id !== plan.id || page.action !== plan.params.action ||
+        (page.target_id || undefined) !== plan.params.target_id ||
+        !Number.isSafeInteger(page.version) || page.version < 1 ||
+        typeof page.fingerprint !== "string" || !page.fingerprint || typeof page.blocked !== "boolean" ||
+        !Number.isSafeInteger(page.total) || page.total < 0 || page.offset !== items.length ||
+        !Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 50 ||
+        !Array.isArray(page.items) || page.items.length !== Math.min(page.limit, page.total - page.offset) ||
+        !page.items.every((item) => record(item) && ["entity", "relation"].includes(item.target) &&
+          typeof item.id === "string" && item.id && typeof item.action === "string" && item.action))
+      return { ok: false, outcome: "partial", reason: "lifecycle_impact_invalid" };
+    first ??= page;
+    if (["version", "fingerprint", "total", "blocked"].some((key) => page[key] !== first[key]))
+      return { ok: false, outcome: "partial", reason: "lifecycle_impact_changed" };
+    items.push(...page.items);
+  } while (items.length < first.total);
+  return { ok: true, outcome: "complete", data: { ...first, items } };
+}
 export async function runPlan(plan, { requestFn = apiRequest }: Record<string, any> = {}) {
   const invalid = validatePlan(plan);
   if (invalid)
     return { ok: false, outcome: "rejected", applied: false, reason: invalid };
+  if (plan.action === "entity.lifecycle-impact") return lifecycleImpact(plan, requestFn);
   if (plan.action === "entity.list") {
     const result = await collectPages("/api/catalog/entities", {
       params: plan.params ?? {},
@@ -280,7 +331,7 @@ export async function runPlan(plan, { requestFn = apiRequest }: Record<string, a
     : { ok: false, outcome: "partial", reason: "response_shape_invalid" };
 }
 export function helpText() {
-  return "mf-platform list | schema [action] | --plan plan.json [--out result.json]\n只读目录查询；总量与封面/标签覆盖用 entity.stats，已知 1–100 个 ID 批量水合用 entity.batch，关联读取可用 entity.links 的 params.classes 裁剪分支。entity.list 会遍历全部匹配结果，limit 是每页数量。编辑使用 mf-workspace init/checkout/stage/commit/push。";
+  return "mf-platform list | schema [action] | --plan plan.json [--out result.json]\n只读目录查询；总量与封面/标签覆盖用 entity.stats，已知 1–100 个 ID 批量水合用 entity.batch，关联读取可用 entity.links 的 params.classes 裁剪分支。entity.list 会遍历全部匹配结果，limit 是每页数量。entity.lifecycle-impact 自动翻页预览影响，params.action 指定 delete、restore 或 merge，合并需带 params.target_id。编辑使用 mf-workspace init/checkout/stage/commit/push。";
 }
 export async function runCli(
   argv = process.argv.slice(2),

@@ -11,7 +11,7 @@
 | 词项 upsert 与受控字段新增 | `mf-definitions` |
 | 查重候选与目录快照 | `mf-find-identity`、`mf-catalog-snapshot` |
 | 按需诊断 | `mf-audit`、`mf-check-structure`、`mf-audit-external-links`、`mf-audit-provenance`；不阻止编辑 |
-| 已确认重复的身份合并 | `mf-merge`，独立管理员治理操作，多步过程非原子 |
+| 已确认重复的身份合并 | `mf-merge`，默认只读预览，`--apply` 每对实体提交到一个副本 |
 
 ```sh
 node mf-source.ts list
@@ -44,7 +44,7 @@ init 创建服务器副本，也可通过 `--workspace UUID` 连接已有副本�
 
 `mf-track-content` 计划是 `{workspace_id,expected_version,track_id,inclusion}`，expected_version 是副本版本；默认预览不写，`--apply` 仅暂存收录，不自动提交或合入。
 
-`mf-merge` 前置事实整理通过服务器副本合入，只有 applied=true 才继续生命周期合并；部分成功不盲目重跑。定义、身份合并和文件操作各有独立权限，不能声称跨服务事务。
+`mf-platform` 的 `entity.lifecycle-impact` 自动翻页核对影响指纹。`mf-merge` 在同一个提交中补全保留实体、删除冗余关系并执行身份合并，`--sources` 提供可选合并来源。每对候选独立提交，跨候选不保证原子性。待审 PR 或未知结果停止后续批次，已应用但回读失败时检查原提交和旧 ID 的 `/resolve`，不重放。
 
 `mf-definitions` 支持词项 upsert 和 `action:"field.create"` 新增字段，不替换已有同码字段；list 字段必须有 items。定价示例见[list-price-field.json](templates/list-price-field.json)。定义默认预览，`--apply` 执行；开关不替代用户授权。
 

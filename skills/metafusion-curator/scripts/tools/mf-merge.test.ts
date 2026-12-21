@@ -3,11 +3,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 const tool = fileURLToPath(new URL("./mf-merge.ts", import.meta.url));
-test("merge help explains the server copy and independent lifecycle action without credentials", () => {
+test("merge help explains a single workspace commit per pair without credentials", () => {
   const result = spawnSync(process.execPath, [tool, "--help"], { encoding: "utf8", env: { ...process.env, MF_PAT: "", MF_BASE: "" } });
   assert.equal(result.status, 0);
   assert.match(result.stdout, /副本.*push/);
-  assert.match(result.stdout, /管理员身份合并/);
+  assert.match(result.stdout, /身份合并一次提交/);
+  assert.match(result.stdout, /待审 PR/);
 });
 test("removed identity review argument is rejected instead of silently ignored", () => {
   const result = spawnSync(process.execPath, [tool, "--merge", "keep,lose", "--reviews", "reviews.json"], { encoding: "utf8" });
