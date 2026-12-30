@@ -26,7 +26,7 @@ Event：跨实体活动与里程碑（attributes.event_type / target_ids / relat
   - `Collection` 通过 `attributes.collection_type`（`franchise` 跨媒体企划 / `series` 作品系列 / `anthology` 选集丛书 / `event_catalog` 展会活动特辑）区分集合性质；跨媒体企划（`franchise`）或系列（`series`）通过语义关系 `includes`（`collection|work|event -> work|collection|event`）聚合旗下各季 TV 动画、剧场动画、OVA/ONA、游戏、漫画、小说及企划音乐 `Work`。
   - `Work` 通过 `attributes.creation_form` 表达创作形态：单首乐曲建 `Work` 时填 `song`（仅作为曲目被收录时**绝不填** `original_album` 或 `single`）；有独立创作/企划身份的单曲、EP、原创专辑、同人专辑、原声集、精选集分别建 `Work` 并填 `single` / `ep` / `original_album` / `doujin_album` / `soundtrack` / `compilation_album`，经 `includes` 包含各首 `song` `Work`。同名主打歌 `Work`（`song`）与同名标题单曲/专辑 `Work`（`single` / `original_album`）按各自身份独立存在。
   - **双层事件模型**：多主体/多作品共用的演唱会、巡演、音乐节、展会（如 Comiket）、颁奖礼或跨平台重大节点建顶层 `Event`（`attributes.event_type`、`target_ids`、`related_assets`），巡演与分场次用 `includes`（`event -> event`），现场录音/映像用 `recorded_at`（`work|content_unit|expression -> event`），展会首发/颁布盘用 `released_at`（`release -> event`）；仅属于单个条目的公布、测试、正式发行、版本更新、图标/封面更换、改名、发行/运营更替、停服、恢复运营等节点写内嵌 `attributes.events[]`（需要关联顶层活动时填子字段 `event`）。
-- `Release` 读取响应附带只读聚合 `medium_formats`（按活动子 `medium` 汇总 `format` 频次），不落库、不进快照。文件、哈希、对象键与下载地址属于[存储服务](file-upload.md)，不写入创作题名或目录属性。
+- `Release` 读取响应附带只读聚合 `medium_formats`（按活动子 `medium` 汇总 `format` 频次），不落库、不进快照。仅[目录图片](file-upload.md)交由存储服务托管。作品保留外部标识和来源链接，不写入创作题名或目录属性。
 - **新建前近似查重（Agent 硬规）**：执行任何 `action: "create"` 前，必须启用近似匹配查询身份候选（本地 `mf-find-identity.ts --approximate`，MCP `catalog_identity_check` / `metafusion_candidates` 传 `include_approximate: true`），核查 `assessment`（`reuse|review|distinct`、`title_core`、`title_similar` 及主分类冲突）并回读候选详情与关联边后再决定复用或新建。
 
 ## 归属与收录

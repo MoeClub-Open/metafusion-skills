@@ -156,6 +156,6 @@ POST /api/catalog/workspaces/{id}/rebase
 - subjects 是 `[{work_id,role,position,attributes?}]`。Track.contents 是 `[{expression_id,position,locator,attributes?,sources?}]`，收录来源可省略。
 - Relation document 是 `{type,source_id,target_id,attributes?}`；两端 kind、方向和属性由 definitions.document.relations 决定。
 - Track 的单条收录可暂存 `{"target":"entity","action":"content","id":"TRACK_UUID","content_change":{"action":"replace","position":0,"inclusion":{"expression_id":"EXPRESSION_UUID","position":0,"locator":{}}}}`；content_change.position 使用副本中当前记录位置，未知或不可见内容不可凭猜测覆盖。
-- pictures 是图片数组，url 为绝对 HTTP(S)，可带 caption、source、asset_id 等；图片来源可省略，已有资料保留。正文与图片仍通过副本提交，文件上传另见[文件绑定](file-upload.md)。
+- pictures 是图片数组，url 为绝对 HTTP(S)，可带 caption、source、asset_id 等；图片来源可省略，已有资料保留。正文与图片仍通过副本提交，图片上传另见[目录图片](file-upload.md)。
 
 字段形状见[字段](types-and-fields.md)，层级与复用见[数据模型](data-model.md)，并发恢复见[工作流程](workflow.md)。外部来源只读查询使用 `/api/external-sources`，不直接写目录。

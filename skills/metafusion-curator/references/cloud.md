@@ -39,10 +39,10 @@
 
 写操作携带最新 expected_version；push/rebase 与 PR merge 同时固定 head。冲突返回 base/current/proposed，rebase 明确解决值并生成新 commit。未知结果先读取副本、commit 和 PR，不更换 ID 盲目重复创建；详见[协作流程](workflow.md)。
 
-## 文件
+## 图片
 
-`metafusion_file_inspect` 可读取明确提供的公开 HTTPS URL 或 base64 内容，计算摘要与大小；`metafusion_upload` 完成 initiate、传输和 complete。URL 文件上限 1 GiB，base64 受 8 MiB 请求体限制。上传目标只接受部署允许的对象存储源站，不向来源站或对象存储发送平台凭据。
+`metafusion_file_inspect` 可读取明确提供的公开 HTTPS URL 或 base64 内容，计算摘要与大小；`metafusion_upload` 完成 initiate、传输和 complete。仅处理 JPEG、PNG、WebP、AVIF、GIF，图片上限 64 MiB，base64 受 8 MiB 请求体限制。上传目标只接受部署允许的对象存储源站，不向来源站或对象存储发送平台凭据。
 
-封面上传不指定 target_entity_id；把完成态 asset_id 与权威存储内容 URL 暂存到副本，平台自动私有预留，合入后自动同步正式绑定。上下文预览 URL 不写回 pictures.url，客户端不直接 bind 封面；见[文件说明](file-upload.md)。上传结果未知时保留 asset_id 并检查状态，不盲目重传。
+封面上传不指定 target_entity_id；把完成态 asset_id 与权威存储内容 URL 暂存到副本，平台自动私有预留，合入后自动同步正式绑定。上下文预览 URL 不写回 pictures.url，客户端不直接 bind 封面；见[图片说明](file-upload.md)。上传结果未知时保留 asset_id 并检查状态，不盲目重传。
 
 账号登录、口令、OAuth 授权和机器令牌管理在浏览器完成，不把凭据放入工具参数或输出。

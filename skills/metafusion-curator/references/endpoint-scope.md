@@ -7,7 +7,7 @@
 | 目录 | 九类实体、关系、结构、工作副本、commit、PR、修订与贡献：`/api/catalog/*`、`/api/users/{id}/contributions`；动态定义与目录配置使用对应 `/api/admin/*` |
 | 账号 | 用户、会话、OAuth、PAT 与用户管理：`/api/auth/*`、`/api/oauth/*`、`/api/users/{id}`、`/api/admin/users*` |
 | 社区 | 论坛、评论、收藏和私信：`/api/community/*`、`/api/favorites/*`、`/api/messages/*`、用户 favorites/stats |
-| 存储 | 文件、上传、绑定和下载：`/api/storage/*` |
+| 存储 | 目录图片上传、读取和审核：`/api/storage/*` |
 | 网关 | 按路径分流，不提供另一套目录事实写接口 |
 
 `/api/admin/*` 按具体资源归属，不能整体视为账号服务。目录资料和社区讨论分别调用对应服务，不把论坛内容当目录实体写入。
